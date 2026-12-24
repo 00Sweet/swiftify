@@ -176,6 +176,12 @@ DiscordPresence::DiscordPresence(PlaybackController *player, Settings *settings,
     connect(player, &PlaybackController::positionChanged, this, &DiscordPresence::scheduleUpdate);
     connect(player, &PlaybackController::durationChanged, this, &DiscordPresence::scheduleUpdate);
     connect(player, &PlaybackController::activeLyricIndexChanged, this, &DiscordPresence::scheduleUpdate);
+    connect(player, &PlaybackController::livePositionChanged, this, &DiscordPresence::scheduleUpdate);
+    connect(settings, &Settings::statusifyChanged, this, [this] {
+        m_blockTrack = 0;
+        m_lastMetadata = {};
+        scheduleUpdate();
+    });
     connect(player, &PlaybackController::lyricsChanged, this, [this] {
         m_blockTrack = 0;
         scheduleUpdate();
@@ -396,7 +402,7 @@ void DiscordPresence::readFrames()
 
 void DiscordPresence::scheduleUpdate()
 {
-    if (m_ready && !m_update.isActive()) m_update.start(250);
+    if (m_ready && (!m_update.isActive() || m_update.remainingTime() > 250)) m_update.start(250);
 }
 
 void DiscordPresence::clear()
@@ -421,32 +427,34 @@ void DiscordPresence::update()
     const QString state = fitText(playing ? song.artists
         : song.artists.trimmed().isEmpty() ? tr("Paused") : tr("Paused") + QStringLiteral(" · ") + song.artists);
     if (!state.isEmpty()) activity.insert(QStringLiteral("state"), state);
-    const int index = m_player->activeLyricIndex();
     const auto &lyrics = m_player->currentLyrics();
-    if (playing && lyrics && index >= 0 && index < lyrics->lines.size()) {
+    if (playing && m_settings->statusifyLyrics() && lyrics && lyrics->synchronized) {
+        const qint64 at = qint64(m_player->livePositionMs()) + m_settings->statusifyOffsetMs();
+        int index = -1;
+        while (index + 1 < lyrics->lines.size() && lyrics->lines.at(index + 1).startTimeMs <= at) ++index;
         if (m_blockTrack != song.instanceId || index < m_blockFirst || index > m_blockLast) {
-            // Join lines starting within 4 s, so fast verses stay inside the limit.
-            const qint64 until = qint64(m_player->livePositionMs()) + 4000;
-            m_block = lyrics->lines.at(index).words.trimmed();
+            m_block = index < 0 ? QString() : lyrics->lines.at(index).words.trimmed();
             m_blockTrack = song.instanceId;
             m_blockFirst = m_blockLast = index;
-            for (int i = index + 1; i < lyrics->lines.size() && lyrics->lines.at(i).startTimeMs < until; ++i) {
+            // Join a quick following line only if both still fit on screen.
+            for (int i = index + 1; m_settings->statusifyGroup() && index >= 0 && i < lyrics->lines.size()
+                 && lyrics->lines.at(i).startTimeMs < at + 4000; ++i) {
                 const QString next = lyrics->lines.at(i).words.trimmed();
                 const QString joined = m_block.isEmpty() || next.isEmpty()
                     ? m_block + next : m_block + QStringLiteral(" / ") + next;
-                if (joined.size() > 128) break;
+                if (joined.size() > 50) break;
                 m_block = joined;
                 m_blockLast = i;
             }
         }
-        const QString line = fitText(m_block);
+        const QString line = fitText(m_block.isEmpty() ? m_settings->statusifyFiller() : m_block);
         if (!line.isEmpty()) {
             const QString heading = song.artists.trimmed().isEmpty()
                 ? song.name : song.name + QStringLiteral(" · ") + song.artists;
             activity.insert(QStringLiteral("details"), fitText(heading));
             activity.insert(QStringLiteral("state"), line);
-            // Show the lyric, not the app name, in the member list.
-            activity.insert(QStringLiteral("status_display_type"), 1);
+            // Which text the member list shows.
+            if (m_settings->statusifyLyricInList()) activity.insert(QStringLiteral("status_display_type"), 1);
         }
     }
     // Never expose local file paths, filenames, or private artwork URLs.
@@ -469,10 +477,24 @@ void DiscordPresence::update()
     metadata.insert(QStringLiteral("playing"), playing);
     if (m_published && metadata == m_lastMetadata
         && (!playing ? position == m_lastPosition : qAbs(position - (m_lastPosition + now - m_lastUpdate)) < 2000)) return;
+    if (!playing && m_settings->statusifyHidePaused()) {
+        clear();
+        return;
+    }
     while (!m_sent.isEmpty() && now - m_sent.first() >= 20000) m_sent.removeFirst();
     if (m_sent.size() >= 5) {
         // Wait for a free slot, then send whatever is current by then.
         m_update.start(int(m_sent.first() + 20000 - now));
+        return;
+    }
+    // Space lyric-only changes 4 s apart, so a fast verse skips a line
+    // instead of using every slot at once and then freezing.
+    QJsonObject before = m_lastMetadata, after = metadata;
+    before.remove(QStringLiteral("state"));
+    after.remove(QStringLiteral("state"));
+    if (m_published && before == after && !m_sent.isEmpty() && now - m_sent.last() < m_settings->statusifyGapSeconds() * 1000
+        && qAbs(position - (m_lastPosition + now - m_lastUpdate)) < 2000) {
+        m_update.start(int(m_settings->statusifyGapSeconds() * 1000 - (now - m_sent.last())));
         return;
     }
     if (duration > position) {

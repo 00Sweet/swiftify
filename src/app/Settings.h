@@ -84,6 +84,13 @@ class Settings : public QObject {
     Q_PROPERTY(bool trayIcon READ trayIcon WRITE setTrayIcon NOTIFY trayIconChanged FINAL)
     /// the whole window's zoom, as ctrl + and ctrl - set it
     Q_PROPERTY(double zoom READ zoom WRITE setZoom NOTIFY zoomChanged FINAL)
+    Q_PROPERTY(bool statusifyLyrics MEMBER m_sfLyrics NOTIFY statusifyChanged FINAL)
+    Q_PROPERTY(bool statusifyGroup MEMBER m_sfGroup NOTIFY statusifyChanged FINAL)
+    Q_PROPERTY(bool statusifyLyricInList MEMBER m_sfLyricInList NOTIFY statusifyChanged FINAL)
+    Q_PROPERTY(bool statusifyHidePaused MEMBER m_sfHidePaused NOTIFY statusifyChanged FINAL)
+    Q_PROPERTY(int statusifyOffsetMs MEMBER m_sfOffsetMs NOTIFY statusifyChanged FINAL)
+    Q_PROPERTY(int statusifyGapSeconds MEMBER m_sfGapSeconds NOTIFY statusifyChanged FINAL)
+    Q_PROPERTY(QString statusifyFiller MEMBER m_sfFiller NOTIFY statusifyChanged FINAL)
     Q_PROPERTY(bool discordEnabled READ discordEnabled WRITE setDiscordEnabled NOTIFY discordEnabledChanged FINAL)
     Q_PROPERTY(QString discordApplicationId READ discordApplicationId WRITE setDiscordApplicationId NOTIFY discordApplicationIdChanged FINAL)
     Q_PROPERTY(bool loggingEnabled READ isLoggingEnabled WRITE setLoggingEnabled NOTIFY loggingEnabledChanged FINAL)
@@ -202,6 +209,13 @@ public:
     void setTrayIcon(bool value);
     double zoom() const { return m_zoom; }
     void setZoom(double value);
+    bool statusifyLyrics() const { return m_sfLyrics; }
+    bool statusifyGroup() const { return m_sfGroup; }
+    bool statusifyLyricInList() const { return m_sfLyricInList; }
+    bool statusifyHidePaused() const { return m_sfHidePaused; }
+    int statusifyOffsetMs() const { return m_sfOffsetMs; }
+    int statusifyGapSeconds() const { return m_sfGapSeconds; }
+    QString statusifyFiller() const { return m_sfFiller; }
     bool discordEnabled() const { return m_discordEnabled; }
     void setDiscordEnabled(bool value);
     QString discordApplicationId() const { return m_discordApplicationId; }
@@ -259,6 +273,7 @@ signals:
     void trayIconChanged();
     void zoomChanged();
     void discordEnabledChanged();
+    void statusifyChanged();
     void discordApplicationIdChanged();
     void loggingEnabledChanged();
     void languageChanged();
@@ -309,6 +324,14 @@ private:
 #endif
     bool m_trayIcon = true;
     double m_zoom = 1.0;
+    bool m_sfLyrics = true;
+    bool m_sfGroup = true;
+    bool m_sfLyricInList = true;
+    bool m_sfHidePaused = false;
+    int m_sfOffsetMs = 0;
+    int m_sfGapSeconds = 4;
+    QString m_sfFiller = QStringLiteral("♪");
+    void saveStatusify();
     bool m_discordEnabled = false;
     QString m_discordApplicationId;
     QString m_language = QStringLiteral("system");

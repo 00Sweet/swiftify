@@ -31,10 +31,10 @@ T.Popup {
 
     property int page: 0
     readonly property list<string> titles: [qsTr("Visualizer"), qsTr("Background"), qsTr("Playback"), qsTr("Files"), qsTr("Appearance"), qsTr("Performance"),
-                                            qsTr("Account"), qsTr("About")]
+                                            qsTr("Account"), "Statusify", qsTr("About")]
     readonly property list<string> symbols: ["graphic_eq", "wallpaper", "play_circle", "folder", "palette", "speed",
-                                             "account_circle", "info"]
-    readonly property list<string> shapes: ["sunny", "flower", "cookie9", "softBoom", "clover4", "gem", "cookie12", "heart"]
+                                             "account_circle", "lyrics", "info"]
+    readonly property list<string> shapes: ["sunny", "flower", "cookie9", "softBoom", "clover4", "gem", "cookie12", "flower", "heart"]
 
     parent: T.Overlay.overlay
     anchors.centerIn: parent

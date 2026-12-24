@@ -198,6 +198,14 @@ void Settings::load()
     m_nativeTitleBar = stored<bool>(m_store, "nativeTitleBar", m_nativeTitleBar);
     m_trayIcon = stored<bool>(m_store, "trayIcon", m_trayIcon);
     m_zoom = std::clamp(stored<double>(m_store, "zoom", m_zoom), 0.5, 2.0);
+    m_sfLyrics = stored<bool>(m_store, QStringLiteral("statusifyLyrics"), m_sfLyrics);
+    m_sfGroup = stored<bool>(m_store, QStringLiteral("statusifyGroup"), m_sfGroup);
+    m_sfLyricInList = stored<bool>(m_store, QStringLiteral("statusifyLyricInList"), m_sfLyricInList);
+    m_sfHidePaused = stored<bool>(m_store, QStringLiteral("statusifyHidePaused"), m_sfHidePaused);
+    m_sfOffsetMs = std::clamp(stored<int>(m_store, QStringLiteral("statusifyOffsetMs"), m_sfOffsetMs), -3000, 3000);
+    m_sfGapSeconds = std::clamp(stored<int>(m_store, QStringLiteral("statusifyGapSeconds"), m_sfGapSeconds), 4, 10);
+    m_sfFiller = stored<QString>(m_store, QStringLiteral("statusifyFiller"), m_sfFiller);
+    connect(this, &Settings::statusifyChanged, this, &Settings::saveStatusify, Qt::UniqueConnection);
     m_discordEnabled = stored<bool>(m_store, "discordEnabled", false);
     const QString id = stored<QString>(m_store, "discordApplicationId", {}).trimmed();
     if (QRegularExpression(QStringLiteral("^[0-9]{17,20}$")).match(id).hasMatch()) {
@@ -638,6 +646,17 @@ QString Settings::disabledLanguageMessage() const
 bool Settings::isLanguageEnabled(const QString &language) const
 {
     return Translations::isLanguageEnabled(language);
+}
+
+void Settings::saveStatusify()
+{
+    m_store.setValue(QStringLiteral("statusifyLyrics"), m_sfLyrics);
+    m_store.setValue(QStringLiteral("statusifyGroup"), m_sfGroup);
+    m_store.setValue(QStringLiteral("statusifyLyricInList"), m_sfLyricInList);
+    m_store.setValue(QStringLiteral("statusifyHidePaused"), m_sfHidePaused);
+    m_store.setValue(QStringLiteral("statusifyOffsetMs"), m_sfOffsetMs);
+    m_store.setValue(QStringLiteral("statusifyGapSeconds"), m_sfGapSeconds);
+    m_store.setValue(QStringLiteral("statusifyFiller"), m_sfFiller);
 }
 
 void Settings::enforceEnabledLanguage()

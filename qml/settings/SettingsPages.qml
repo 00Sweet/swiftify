@@ -733,44 +733,6 @@ Item {
             }
 
             ContentSection {
-                title: "Discord Rich Presence"
-                symbol: "share"
-
-                ConfigSwitch {
-                    text: qsTr("Share listening activity")
-                    checked: Settings.discordEnabled
-                    onToggledTo: (checked) => Settings.discordEnabled = checked
-                }
-                OutlinedTextField {
-                    id: discordId
-                    x: 8
-                    width: Math.min(460, parent.width - 16)
-                    placeholder: qsTr("Discord Application ID")
-                    text: Settings.discordApplicationId
-                    onAccepted: Settings.discordApplicationId = text
-                    Connections {
-                        target: discordId.inputItem
-                        function onActiveFocusChanged() {
-                            if (!discordId.inputItem.activeFocus) Settings.discordApplicationId = discordId.text
-                        }
-                    }
-                }
-                NoteText {
-                    text: discordId.text.length > 0 && !/^[0-9]{17,20}$/.test(discordId.text.trim())
-                        ? qsTr("Enter a valid numeric Application ID (17–20 digits).")
-                        : !Settings.discordEnabled ? qsTr("Listening activity is private. Enable to share track, artist and progress with Discord.")
-                            : Settings.discordApplicationId.length === 0 ? qsTr("Create an application in the Discord Developer Portal and paste its Application ID above. No token or secret is needed.")
-                                : Discord.status
-                }
-                TextButton {
-                    x: 8
-                    text: qsTr("Open Discord Developer Portal")
-                    variant: TextButton.Text
-                    onClicked: Qt.openUrlExternally("https://discord.com/developers/applications")
-                }
-            }
-
-            ContentSection {
                 title: qsTr("Listening Stats")
                 symbol: "insights"
 
@@ -831,6 +793,102 @@ Item {
 
         Page {
             visible: root.page === 7
+
+            ContentSection {
+                title: "Discord Rich Presence"
+                symbol: "share"
+
+                ConfigSwitch {
+                    text: qsTr("Share listening activity")
+                    checked: Settings.discordEnabled
+                    onToggledTo: (checked) => Settings.discordEnabled = checked
+                }
+                OutlinedTextField {
+                    id: discordId
+                    x: 8
+                    width: Math.min(460, parent.width - 16)
+                    placeholder: qsTr("Discord Application ID")
+                    text: Settings.discordApplicationId
+                    onAccepted: Settings.discordApplicationId = text
+                    Connections {
+                        target: discordId.inputItem
+                        function onActiveFocusChanged() {
+                            if (!discordId.inputItem.activeFocus) Settings.discordApplicationId = discordId.text
+                        }
+                    }
+                }
+                NoteText {
+                    text: discordId.text.length > 0 && !/^[0-9]{17,20}$/.test(discordId.text.trim())
+                        ? qsTr("Enter a valid numeric Application ID (17–20 digits).")
+                        : !Settings.discordEnabled ? qsTr("Listening activity is private. Enable to share track, artist and progress with Discord.")
+                            : Settings.discordApplicationId.length === 0 ? qsTr("Create an application in the Discord Developer Portal and paste its Application ID above. No token or secret is needed.")
+                                : Discord.status
+                }
+                TextButton {
+                    x: 8
+                    text: qsTr("Open Discord Developer Portal")
+                    variant: TextButton.Text
+                    onClicked: Qt.openUrlExternally("https://discord.com/developers/applications")
+                }
+            }
+
+            ContentSection {
+                title: "Statusify"
+                symbol: "lyrics"
+
+                ConfigSwitch {
+                    text: qsTr("Show synced lyrics")
+                    checked: Settings.statusifyLyrics
+                    onToggledTo: (checked) => Settings.statusifyLyrics = checked
+                }
+                ConfigSwitch {
+                    text: qsTr("Join short lines")
+                    checked: Settings.statusifyGroup
+                    onToggledTo: (checked) => Settings.statusifyGroup = checked
+                }
+                ConfigSwitch {
+                    text: qsTr("Show lyric in member list")
+                    checked: Settings.statusifyLyricInList
+                    onToggledTo: (checked) => Settings.statusifyLyricInList = checked
+                }
+                ConfigSwitch {
+                    text: qsTr("Hide status while paused")
+                    checked: Settings.statusifyHidePaused
+                    onToggledTo: (checked) => Settings.statusifyHidePaused = checked
+                }
+                ConfigSlider {
+                    text: qsTr("Lyric timing (positive is earlier)")
+                    from: -3000
+                    to: 3000
+                    stepSize: 100
+                    value: Settings.statusifyOffsetMs
+                    valueText: Math.round(value) + " ms"
+                    onMoved: (value) => Settings.statusifyOffsetMs = Math.round(value)
+                }
+                ConfigSlider {
+                    text: qsTr("Minimum time per line")
+                    from: 4
+                    to: 10
+                    stepSize: 1
+                    value: Settings.statusifyGapSeconds
+                    valueText: Math.round(value) + " s"
+                    onMoved: (value) => Settings.statusifyGapSeconds = Math.round(value)
+                }
+                OutlinedTextField {
+                    x: 8
+                    width: Math.min(460, parent.width - 16)
+                    placeholder: qsTr("Text during instrumentals")
+                    text: Settings.statusifyFiller
+                    onAccepted: Settings.statusifyFiller = text
+                }
+                NoteText {
+                    text: qsTr("Press Enter to save the instrumental text.")
+                }
+            }
+        }
+
+        Page {
+            visible: root.page === 8
 
             ContentSection {
                 title: qsTr("Debugging")
