@@ -175,6 +175,11 @@ DiscordPresence::DiscordPresence(PlaybackController *player, Settings *settings,
     connect(player, &PlaybackController::loadingChanged, this, &DiscordPresence::handlePlaybackStateChanged);
     connect(player, &PlaybackController::positionChanged, this, &DiscordPresence::scheduleUpdate);
     connect(player, &PlaybackController::durationChanged, this, &DiscordPresence::scheduleUpdate);
+    connect(player, &PlaybackController::activeLyricIndexChanged, this, &DiscordPresence::scheduleUpdate);
+    connect(player, &PlaybackController::lyricsChanged, this, [this] {
+        m_blockTrack = 0;
+        scheduleUpdate();
+    });
     configure();
 }
 
@@ -348,6 +353,7 @@ void DiscordPresence::send(quint32 opcode, const QByteArray &payload)
         m_socket.abort();
         return;
     }
+    if (opcode == 1) m_sent.append(QDateTime::currentMSecsSinceEpoch());
     m_socket.write(discord::frame(opcode, payload));
 }
 
@@ -390,7 +396,7 @@ void DiscordPresence::readFrames()
 
 void DiscordPresence::scheduleUpdate()
 {
-    if (m_ready && !m_update.isActive()) m_update.start();
+    if (m_ready && !m_update.isActive()) m_update.start(250);
 }
 
 void DiscordPresence::clear()
@@ -415,6 +421,34 @@ void DiscordPresence::update()
     const QString state = fitText(playing ? song.artists
         : song.artists.trimmed().isEmpty() ? tr("Paused") : tr("Paused") + QStringLiteral(" · ") + song.artists);
     if (!state.isEmpty()) activity.insert(QStringLiteral("state"), state);
+    const int index = m_player->activeLyricIndex();
+    const auto &lyrics = m_player->currentLyrics();
+    if (playing && lyrics && index >= 0 && index < lyrics->lines.size()) {
+        if (m_blockTrack != song.instanceId || index < m_blockFirst || index > m_blockLast) {
+            // Join lines starting within 4 s, so fast verses stay inside the limit.
+            const qint64 until = qint64(m_player->livePositionMs()) + 4000;
+            m_block = lyrics->lines.at(index).words.trimmed();
+            m_blockTrack = song.instanceId;
+            m_blockFirst = m_blockLast = index;
+            for (int i = index + 1; i < lyrics->lines.size() && lyrics->lines.at(i).startTimeMs < until; ++i) {
+                const QString next = lyrics->lines.at(i).words.trimmed();
+                const QString joined = m_block.isEmpty() || next.isEmpty()
+                    ? m_block + next : m_block + QStringLiteral(" / ") + next;
+                if (joined.size() > 128) break;
+                m_block = joined;
+                m_blockLast = i;
+            }
+        }
+        const QString line = fitText(m_block);
+        if (!line.isEmpty()) {
+            const QString heading = song.artists.trimmed().isEmpty()
+                ? song.name : song.name + QStringLiteral(" · ") + song.artists;
+            activity.insert(QStringLiteral("details"), fitText(heading));
+            activity.insert(QStringLiteral("state"), line);
+            // Show the lyric, not the app name, in the member list.
+            activity.insert(QStringLiteral("status_display_type"), 1);
+        }
+    }
     // Never expose local file paths, filenames, or private artwork URLs.
     if (!song.isLocalFile() && song.artworkUrl.scheme() == QLatin1StringView("https")
         && song.artworkUrl.host() == QLatin1StringView("i.scdn.co")) {
@@ -435,6 +469,12 @@ void DiscordPresence::update()
     metadata.insert(QStringLiteral("playing"), playing);
     if (m_published && metadata == m_lastMetadata
         && (!playing ? position == m_lastPosition : qAbs(position - (m_lastPosition + now - m_lastUpdate)) < 2000)) return;
+    while (!m_sent.isEmpty() && now - m_sent.first() >= 20000) m_sent.removeFirst();
+    if (m_sent.size() >= 5) {
+        // Wait for a free slot, then send whatever is current by then.
+        m_update.start(int(m_sent.first() + 20000 - now));
+        return;
+    }
     if (duration > position) {
         activity.insert(QStringLiteral("timestamps"), QJsonObject {
             {QStringLiteral("start"), (now - position) / 1000},

@@ -105,6 +105,13 @@ private:
     QJsonObject m_lastMetadata;
     qint64 m_lastPosition = 0;
     qint64 m_lastUpdate = 0;
+    // The lyric text on show, and the lines and song it came from.
+    QString m_block;
+    quint64 m_blockTrack = 0;
+    int m_blockFirst = -1;
+    int m_blockLast = -1;
+    // When recent activities went out: Discord takes 5 per 20 seconds.
+    QList<qint64> m_sent;
 };
 
 } // namespace swiftify
