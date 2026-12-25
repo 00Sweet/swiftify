@@ -26,18 +26,36 @@
 
 namespace swiftify {
 
+/// one timed piece of a line, a word or a syllable of one. its text keeps the
+/// space after it, when the word ends there
+struct LyricSyllable {
+    quint32 startTimeMs = 0;
+    quint32 endTimeMs = 0;
+    QString text;
+};
+
 struct LyricLine {
     quint32 startTimeMs = 0;
     quint32 endTimeMs = 0;
     QString words;
+    /// empty unless the source timed the words
+    QList<LyricSyllable> syllables = {};
 };
 
-/// spotify's color-lyrics, as the core returns them (SpotifyLyrics.swift)
+/// spotify's color-lyrics, as the core returns them (SpotifyLyrics.swift), or
+/// another source's (LyricsSearch)
 struct Lyrics {
+    /// how closely they follow the song; a higher one replaces a lower
+    enum Quality { None, Plain, LineSynced, WordSynced };
+
     QString language;
     QString provider;
     bool synchronized = false;
     QList<LyricLine> lines;
+    /// the source's page, linked from its credit
+    QString providerUrl = {};
+
+    Quality quality() const;
 
     static std::optional<Lyrics> fromJson(const QByteArray &json);
     /// an .lrc file's lines: "[01:02.50]words", timed when they carry times
@@ -61,6 +79,9 @@ public:
         WordsRole = Qt::UserRole + 1,
         StartTimeMsRole,
         EndTimeMsRole,
+        /// the line's timed words, for karaoke: [{gap, parts: [{start, end, text}]}]
+        WordGroupsRole,
+        RightToLeftRole,
     };
 
     explicit LyricsModel(QObject *parent = nullptr);

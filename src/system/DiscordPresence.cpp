@@ -16,6 +16,13 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 
+#include <QtGlobal>
+#ifdef Q_OS_WIN
+#include <QAbstractNativeEventFilter>
+#include <QCoreApplication>
+#include <QPointer>
+#include <qt_windows.h>
+#endif
 #include "system/DiscordPresence.h"
 #include "app/Settings.h"
 #include "playback/PlaybackController.h"
@@ -127,6 +134,28 @@ discord::FrameResult discord::takeFrame(QByteArray &buffer, quint32 &opcode, QBy
     return FrameResult::Complete;
 }
 
+#ifdef Q_OS_WIN
+namespace {
+// Ctrl+Alt+O shows or hides the lyric overlay from any app.
+class OverlayHotkey : public QAbstractNativeEventFilter {
+public:
+    explicit OverlayHotkey(QObject *settings) : m_settings(settings)
+    {
+        RegisterHotKey(nullptr, 0x5F0, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, 'O');
+    }
+    bool nativeEventFilter(const QByteArray &, void *message, qintptr *) override
+    {
+        const MSG *msg = static_cast<MSG *>(message);
+        if (msg->message != WM_HOTKEY || msg->wParam != 0x5F0 || !m_settings) return false;
+        m_settings->setProperty("statusifyOverlay", !m_settings->property("statusifyOverlay").toBool());
+        return true;
+    }
+private:
+    QPointer<QObject> m_settings;
+};
+}
+#endif
+
 DiscordPresence::DiscordPresence(PlaybackController *player, Settings *settings, QObject *parent,
                                  std::function<QStringList()> socketLocator,
                                  int inactivityTimeoutMs)
@@ -176,6 +205,10 @@ DiscordPresence::DiscordPresence(PlaybackController *player, Settings *settings,
     connect(player, &PlaybackController::positionChanged, this, &DiscordPresence::scheduleUpdate);
     connect(player, &PlaybackController::durationChanged, this, &DiscordPresence::scheduleUpdate);
     connect(player, &PlaybackController::activeLyricIndexChanged, this, &DiscordPresence::scheduleUpdate);
+#ifdef Q_OS_WIN
+    static OverlayHotkey hotkey(settings);
+    QCoreApplication::instance()->installNativeEventFilter(&hotkey);
+#endif
     connect(player, &PlaybackController::livePositionChanged, this, &DiscordPresence::scheduleUpdate);
     connect(settings, &Settings::statusifyChanged, this, [this] {
         m_blockTrack = 0;
@@ -415,7 +448,9 @@ void DiscordPresence::clear()
 void DiscordPresence::update()
 {
     if (!m_ready) return;
-    if (!m_player->hasSong() || m_player->isLoading()) { clear(); return; }
+    if (!m_player->hasSong()) { clear(); return; }
+    // Keep the old status while loading: clearing it spends one of Discord's updates.
+    if (m_player->isLoading()) return;
     const Song song = m_player->currentSong();
     if (song.uri == QLatin1StringView(PlaybackController::kLoadingTestUri)) { clear(); return; }
     const QString title = fitText(song.name);
@@ -429,20 +464,21 @@ void DiscordPresence::update()
     if (!state.isEmpty()) activity.insert(QStringLiteral("state"), state);
     const auto &lyrics = m_player->currentLyrics();
     if (playing && m_settings->statusifyLyrics() && lyrics && lyrics->synchronized) {
-        const qint64 at = qint64(m_player->livePositionMs()) + m_settings->statusifyOffsetMs();
+        const qint64 at = qint64(m_player->livePositionMs()) + m_settings->statusifyOffsetMs()
+            + m_settings->statusifyTrackOffsets().value(song.uri).toInt();
         int index = -1;
         while (index + 1 < lyrics->lines.size() && lyrics->lines.at(index + 1).startTimeMs <= at) ++index;
         if (m_blockTrack != song.instanceId || index < m_blockFirst || index > m_blockLast) {
             m_block = index < 0 ? QString() : lyrics->lines.at(index).words.trimmed();
             m_blockTrack = song.instanceId;
             m_blockFirst = m_blockLast = index;
-            // Join a quick following line only if both still fit on screen.
+            // Include every line that starts before the next update may go out.
             for (int i = index + 1; m_settings->statusifyGroup() && index >= 0 && i < lyrics->lines.size()
-                 && lyrics->lines.at(i).startTimeMs < at + 4000; ++i) {
+                 && lyrics->lines.at(i).startTimeMs < at + m_settings->statusifyGapSeconds() * 1000; ++i) {
                 const QString next = lyrics->lines.at(i).words.trimmed();
                 const QString joined = m_block.isEmpty() || next.isEmpty()
                     ? m_block + next : m_block + QStringLiteral(" / ") + next;
-                if (joined.size() > 50) break;
+                if (joined.size() > 128) break;
                 m_block = joined;
                 m_blockLast = i;
             }
@@ -484,6 +520,7 @@ void DiscordPresence::update()
     while (!m_sent.isEmpty() && now - m_sent.first() >= 20000) m_sent.removeFirst();
     if (m_sent.size() >= 5) {
         // Wait for a free slot, then send whatever is current by then.
+        m_blockTrack = 0;
         m_update.start(int(m_sent.first() + 20000 - now));
         return;
     }
@@ -494,6 +531,7 @@ void DiscordPresence::update()
     after.remove(QStringLiteral("state"));
     if (m_published && before == after && !m_sent.isEmpty() && now - m_sent.last() < m_settings->statusifyGapSeconds() * 1000
         && qAbs(position - (m_lastPosition + now - m_lastUpdate)) < 2000) {
+        m_blockTrack = 0;
         m_update.start(int(m_settings->statusifyGapSeconds() * 1000 - (now - m_sent.last())));
         return;
     }

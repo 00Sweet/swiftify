@@ -22,8 +22,11 @@
 #include "library/SongListModel.h"
 #include "playback/InteractionState.h"
 #include "playback/Lyrics.h"
+#include "playback/LyricsSearch.h"
 #include "spotify/SpotifyTypes.h"
 
+#include <QCache>
+#include <QPointer>
 #include <QDateTime>
 #include <QDeadlineTimer>
 #include <QObject>
@@ -74,7 +77,10 @@ class PlaybackController : public QObject {
     Q_PROPERTY(swiftify::LyricsModel *lyrics READ lyrics CONSTANT FINAL)
     Q_PROPERTY(bool hasLyrics READ hasLyrics NOTIFY lyricsChanged FINAL)
     Q_PROPERTY(bool lyricsSynchronized READ lyricsSynchronized NOTIFY lyricsChanged FINAL)
+    /// whether karaoke has word times to follow
+    Q_PROPERTY(bool lyricsWordSynchronized READ lyricsWordSynchronized NOTIFY lyricsChanged FINAL)
     Q_PROPERTY(QString lyricsProvider READ lyricsProvider NOTIFY lyricsChanged FINAL)
+    Q_PROPERTY(QString lyricsProviderUrl READ lyricsProviderUrl NOTIFY lyricsChanged FINAL)
     Q_PROPERTY(bool loadingLyrics READ isLoadingLyrics NOTIFY lyricsChanged FINAL)
     Q_PROPERTY(QString lyricsMessage READ lyricsMessage NOTIFY lyricsChanged FINAL)
     Q_PROPERTY(int activeLyricIndex READ activeLyricIndex NOTIFY activeLyricIndexChanged FINAL)
@@ -135,11 +141,31 @@ public:
     LyricsModel *lyrics() const { return m_lyricsModel; }
     bool hasLyrics() const { return m_lyrics.has_value(); }
     bool lyricsSynchronized() const { return m_lyrics && m_lyrics->synchronized; }
+    bool lyricsWordSynchronized() const { return m_lyrics && m_lyrics->quality() == Lyrics::WordSynced; }
     QString lyricsProvider() const { return m_lyrics ? m_lyrics->provider : QString(); }
+    QString lyricsProviderUrl() const { return m_lyrics ? m_lyrics->providerUrl : QString(); }
     bool isLoadingLyrics() const { return m_loadingLyrics; }
     QString lyricsMessage() const { return m_lyricsMessage; }
     int activeLyricIndex() const { return m_activeLyricIndex; }
     const std::optional<Lyrics> &currentLyrics() const { return m_lyrics; }
+    /// how the sources besides spotify are reached; without it none are asked.
+    /// `delayMs` spares them the songs skipped past
+    void setLyricsFetch(LyricsFetch fetch, int delayMs = 400);
+    /// the position to the millisecond, which karaoke reads every frame.
+    /// livePositionMs only moves a few times a second
+    Q_INVOKABLE quint32 lyricsPositionMs() const;
+    /// the current and next synced line, for Statusify's windows
+    Q_INVOKABLE QStringList lyricPair(int offsetMs) const
+    {
+        QStringList pair{QString(), QString()};
+        if (!m_lyrics || !m_lyrics->synchronized) return pair;
+        const qint64 at = qint64(lyricsPositionMs()) + offsetMs;
+        int i = -1;
+        while (i + 1 < m_lyrics->lines.size() && m_lyrics->lines.at(i + 1).startTimeMs <= at) ++i;
+        if (i >= 0) pair[0] = m_lyrics->lines.at(i).words.trimmed();
+        if (i + 1 < m_lyrics->lines.size()) pair[1] = m_lyrics->lines.at(i + 1).words.trimmed();
+        return pair;
+    }
 
     bool isShowingLyrics() const { return m_showingLyrics; }
     bool isShowingQueue() const { return m_showingQueue; }
@@ -249,6 +275,9 @@ private:
     void loadLyrics(const Song &song);
     void clearLyrics();
     void updateActiveLyricLine();
+    void searchLyrics(const Song &song);
+    void stopLyricsSearch();
+    void showLyrics(const Lyrics &lyrics);
     void sleepTimerTick();
     void updatePlaybackWorkers();
     void rebuildShuffledQueue(const std::optional<Song> &startingWith);
@@ -332,6 +361,11 @@ private:
     LyricsModel *m_lyricsModel;
     std::optional<Lyrics> m_lyrics;
     TaskSlot m_lyricsRequest;
+    LyricsFetch m_lyricsFetch;
+    int m_lyricsSearchDelayMs = 400;
+    QPointer<LyricsSearch> m_lyricsSearch;
+    /// what searches found, so a song played again asks nobody
+    QCache<QString, Lyrics> m_foundLyrics {200};
     bool m_loadingLyrics = false;
     QString m_lyricsMessage;
     int m_activeLyricIndex = -1;

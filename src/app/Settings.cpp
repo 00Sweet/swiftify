@@ -205,7 +205,20 @@ void Settings::load()
     m_sfOffsetMs = std::clamp(stored<int>(m_store, "statusifyOffsetMs", m_sfOffsetMs), -3000, 3000);
     m_sfGapSeconds = std::clamp(stored<int>(m_store, "statusifyGapSeconds", m_sfGapSeconds), 4, 10);
     m_sfFiller = stored<QString>(m_store, "statusifyFiller", m_sfFiller);
+    m_sfOverlay = stored<bool>(m_store, "statusifyOverlay", m_sfOverlay);
+    m_sfOverlayNext = stored<bool>(m_store, "statusifyOverlayNext", m_sfOverlayNext);
+    m_sfOverlaySize = stored<int>(m_store, "statusifyOverlaySize", m_sfOverlaySize);
+    m_sfOverlayLocked = stored<bool>(m_store, "statusifyOverlayLocked", m_sfOverlayLocked);
+    m_sfOverlayX = stored<int>(m_store, "statusifyOverlayX", m_sfOverlayX);
+    m_sfOverlayY = stored<int>(m_store, "statusifyOverlayY", m_sfOverlayY);
+    m_sfMini = stored<bool>(m_store, "statusifyMini", m_sfMini);
+    m_sfMiniX = stored<int>(m_store, "statusifyMiniX", m_sfMiniX);
+    m_sfMiniY = stored<int>(m_store, "statusifyMiniY", m_sfMiniY);
+    m_sfTrackOffsets = stored<QVariantMap>(m_store, "statusifyTrackOffsets", m_sfTrackOffsets);
+    connect(this, &Settings::statusifyWindowsChanged, this, &Settings::saveStatusify, Qt::UniqueConnection);
     connect(this, &Settings::statusifyChanged, this, &Settings::saveStatusify, Qt::UniqueConnection);
+    m_lyricsKaraoke = stored<bool>(m_store, "lyricsKaraoke", m_lyricsKaraoke);
+    m_lyricsOnlineSources = stored<bool>(m_store, "lyricsOnlineSources", m_lyricsOnlineSources);
     m_discordEnabled = stored<bool>(m_store, "discordEnabled", false);
     const QString id = stored<QString>(m_store, "discordApplicationId", {}).trimmed();
     if (QRegularExpression(QStringLiteral("^[0-9]{17,20}$")).match(id).hasMatch()) {
@@ -604,6 +617,22 @@ void Settings::setZoom(double raw)
 }
 
 
+void Settings::setLyricsKaraoke(bool value)
+{
+    if (m_lyricsKaraoke == value) return;
+    m_lyricsKaraoke = value;
+    m_store.setValue(QStringLiteral("lyricsKaraoke"), value);
+    emit lyricsKaraokeChanged();
+}
+
+void Settings::setLyricsOnlineSources(bool value)
+{
+    if (m_lyricsOnlineSources == value) return;
+    m_lyricsOnlineSources = value;
+    m_store.setValue(QStringLiteral("lyricsOnlineSources"), value);
+    emit lyricsOnlineSourcesChanged();
+}
+
 void Settings::setDiscordEnabled(bool value)
 {
     if (m_discordEnabled == value) return;
@@ -650,6 +679,16 @@ bool Settings::isLanguageEnabled(const QString &language) const
 
 void Settings::saveStatusify()
 {
+    m_store.setValue(QStringLiteral("statusifyOverlay"), m_sfOverlay);
+    m_store.setValue(QStringLiteral("statusifyOverlayNext"), m_sfOverlayNext);
+    m_store.setValue(QStringLiteral("statusifyOverlaySize"), m_sfOverlaySize);
+    m_store.setValue(QStringLiteral("statusifyOverlayLocked"), m_sfOverlayLocked);
+    m_store.setValue(QStringLiteral("statusifyOverlayX"), m_sfOverlayX);
+    m_store.setValue(QStringLiteral("statusifyOverlayY"), m_sfOverlayY);
+    m_store.setValue(QStringLiteral("statusifyMini"), m_sfMini);
+    m_store.setValue(QStringLiteral("statusifyMiniX"), m_sfMiniX);
+    m_store.setValue(QStringLiteral("statusifyMiniY"), m_sfMiniY);
+    m_store.setValue(QStringLiteral("statusifyTrackOffsets"), m_sfTrackOffsets);
     m_store.setValue(QStringLiteral("statusifyLyrics"), m_sfLyrics);
     m_store.setValue(QStringLiteral("statusifyGroup"), m_sfGroup);
     m_store.setValue(QStringLiteral("statusifyLyricInList"), m_sfLyricInList);

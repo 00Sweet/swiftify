@@ -30,6 +30,71 @@
 
 namespace swiftify {
 
+namespace {
+
+quint32 stampMs(const QRegularExpressionMatch &match)
+{
+    const QString fraction = match.captured(3);
+    const quint32 milliseconds = fraction.isEmpty() ? 0
+        : quint32(fraction.toUInt() * (fraction.size() == 1 ? 100 : fraction.size() == 2 ? 10 : 1));
+    return quint32(match.captured(1).toUInt() * 60'000 + match.captured(2).toUInt() * 1000) + milliseconds;
+}
+
+/// "enhanced" lrc times words inside the line: "<00:01.00>one <00:01.50>two".
+/// takes the tags out of `line` and returns what they timed
+QList<LyricSyllable> takeWordStamps(QString &line)
+{
+    static const QRegularExpression stamp(QStringLiteral(R"(<(\d{1,3}):(\d{1,2})(?:[.:](\d{1,3}))?>)"));
+    QList<LyricSyllable> syllables;
+    QString plain;
+    qsizetype from = 0;
+    quint32 start = 0;
+    bool timed = false;
+    const auto close = [&](qsizetype to, quint32 end) {
+        const QString piece = line.mid(from, to - from);
+        plain += piece;
+        if (timed && !piece.trimmed().isEmpty()) {
+            syllables.append({start, end, piece});
+        } else if (!syllables.isEmpty() && piece.trimmed().isEmpty()) {
+            syllables.last().text += piece;
+        }
+    };
+    for (auto matches = stamp.globalMatch(line); matches.hasNext();) {
+        const auto match = matches.next();
+        const quint32 at = stampMs(match);
+        close(match.capturedStart(), at);
+        from = match.capturedEnd();
+        start = at;
+        timed = true;
+    }
+    if (!timed) {
+        return {};
+    }
+    close(line.size(), 0); // the last one ends with the line
+    line = plain.simplified();
+    return syllables;
+}
+
+} // namespace
+
+Lyrics::Quality Lyrics::quality() const
+{
+    if (lines.isEmpty()) {
+        return None;
+    }
+    if (!synchronized) {
+        return Plain;
+    }
+    // a source that times whole lines as one "word" is not word synced
+    qsizetype sung = 0;
+    qsizetype split = 0;
+    for (const LyricLine &line : lines) {
+        sung += line.words.isEmpty() ? 0 : 1;
+        split += line.syllables.size() > 1 ? 1 : 0;
+    }
+    return split > 0 && split * 3 >= sung ? WordSynced : LineSynced;
+}
+
 std::optional<Lyrics> Lyrics::fromLrc(const QString &text)
 {
     // [mm:ss], [mm:ss.xx] or [mm:ss.xxx], one or more ahead of the words
@@ -45,15 +110,14 @@ std::optional<Lyrics> Lyrics::fromLrc(const QString &text)
         line = line.trimmed();
         QList<quint32> starts;
         for (auto match = stamp.match(line); match.hasMatch(); match = stamp.match(line)) {
-            const QString fraction = match.captured(3);
-            const quint32 milliseconds = fraction.isEmpty() ? 0
-                : quint32(fraction.toUInt() * (fraction.size() == 1 ? 100 : fraction.size() == 2 ? 10 : 1));
-            starts.append(quint32(match.captured(1).toUInt() * 60'000 + match.captured(2).toUInt() * 1000) + milliseconds);
+            starts.append(stampMs(match));
             line = line.mid(match.capturedLength()).trimmed();
         }
+        const QList<LyricSyllable> syllables = takeWordStamps(line);
         if (!starts.isEmpty()) {
             for (const quint32 start : starts) {
-                timed.append({start, 0, line});
+                // a repeated line's word times are only right the first time
+                timed.append({start, 0, line, starts.size() == 1 ? syllables : QList<LyricSyllable>{}});
             }
         } else if (!line.isEmpty() && !tag.match(line).hasMatch()) {
             plain.append({0, 0, line});
@@ -66,6 +130,12 @@ std::optional<Lyrics> Lyrics::fromLrc(const QString &text)
             timed[index].endTimeMs = timed[index + 1].startTimeMs;
         }
         timed.last().endTimeMs = timed.last().startTimeMs + 5000;
+        for (LyricLine &line : timed) {
+            if (!line.syllables.isEmpty() && line.syllables.last().endTimeMs <= line.syllables.last().startTimeMs) {
+                LyricSyllable &last = line.syllables.last();
+                last.endTimeMs = std::max(last.startTimeMs + 1, std::min(line.endTimeMs, last.startTimeMs + 1500));
+            }
+        }
         lyrics.synchronized = true;
         lyrics.lines = timed;
     } else {
@@ -140,6 +210,53 @@ int Lyrics::lineIndex(quint32 positionMs) const
     return int(lower) - 1;
 }
 
+namespace {
+
+bool breaksAnywhere(const QString &text)
+{
+    // chinese and japanese have no spaces to wrap at
+    return std::any_of(text.cbegin(), text.cend(), [](QChar character) {
+        const QChar::Script script = character.script();
+        return script == QChar::Script_Han || script == QChar::Script_Hiragana
+            || script == QChar::Script_Katakana;
+    });
+}
+
+/// syllables gathered into the words a line may wrap between
+QVariantList wordGroups(const QList<LyricSyllable> &syllables)
+{
+    QVariantList groups;
+    QVariantList parts;
+    for (const LyricSyllable &syllable : syllables) {
+        const QString text = syllable.text.trimmed();
+        const bool spaceBefore = !syllable.text.isEmpty() && syllable.text.front().isSpace();
+        const bool spaceAfter = !syllable.text.isEmpty() && syllable.text.back().isSpace();
+        if (spaceBefore && !parts.isEmpty()) {
+            groups.append(QVariantMap {{QStringLiteral("gap"), true}, {QStringLiteral("parts"), parts}});
+            parts.clear();
+        } else if (spaceBefore && !groups.isEmpty()) {
+            QVariantMap last = groups.last().toMap();
+            last.insert(QStringLiteral("gap"), true);
+            groups.last() = last;
+        }
+        if (!text.isEmpty()) {
+            parts.append(QVariantMap {{QStringLiteral("start"), syllable.startTimeMs},
+                                      {QStringLiteral("end"), syllable.endTimeMs},
+                                      {QStringLiteral("text"), text}});
+        }
+        if (!parts.isEmpty() && (spaceAfter || breaksAnywhere(text))) {
+            groups.append(QVariantMap {{QStringLiteral("gap"), spaceAfter}, {QStringLiteral("parts"), parts}});
+            parts.clear();
+        }
+    }
+    if (!parts.isEmpty()) {
+        groups.append(QVariantMap {{QStringLiteral("gap"), false}, {QStringLiteral("parts"), parts}});
+    }
+    return groups;
+}
+
+} // namespace
+
 LyricsModel::LyricsModel(QObject *parent)
     : QAbstractListModel(parent)
 {
@@ -160,13 +277,16 @@ QVariant LyricsModel::data(const QModelIndex &index, int role) const
     case WordsRole: return line.words;
     case StartTimeMsRole: return line.startTimeMs;
     case EndTimeMsRole: return line.endTimeMs;
+    case WordGroupsRole: return wordGroups(line.syllables);
+    case RightToLeftRole: return line.words.isRightToLeft();
     default: return {};
     }
 }
 
 QHash<int, QByteArray> LyricsModel::roleNames() const
 {
-    return {{WordsRole, "words"}, {StartTimeMsRole, "startTimeMs"}, {EndTimeMsRole, "endTimeMs"}};
+    return {{WordsRole, "words"}, {StartTimeMsRole, "startTimeMs"}, {EndTimeMsRole, "endTimeMs"},
+            {WordGroupsRole, "wordGroups"}, {RightToLeftRole, "rightToLeft"}};
 }
 
 void LyricsModel::setLines(const QList<LyricLine> &lines)

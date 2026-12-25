@@ -103,6 +103,8 @@ ApplicationWindow {
     // the dock (or the tray) brings it back, as on any mac app. a quit (cmd-q,
     // the dock's or the tray's) closes it for good. elsewhere, with nothing
     // playing and no tray to come back from, closing it quits.
+    StatusifyWindows {}
+
     onClosing: (close) => {
         if (App.quitting) {
             return

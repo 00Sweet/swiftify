@@ -91,6 +91,20 @@ class Settings : public QObject {
     Q_PROPERTY(int statusifyOffsetMs MEMBER m_sfOffsetMs NOTIFY statusifyChanged FINAL)
     Q_PROPERTY(int statusifyGapSeconds MEMBER m_sfGapSeconds NOTIFY statusifyChanged FINAL)
     Q_PROPERTY(QString statusifyFiller MEMBER m_sfFiller NOTIFY statusifyChanged FINAL)
+    /// fill the sung words of lyrics that time them
+    Q_PROPERTY(bool lyricsKaraoke READ lyricsKaraoke WRITE setLyricsKaraoke NOTIFY lyricsKaraokeChanged FINAL)
+    /// ask sources besides spotify, sending them the song's title and artist
+    Q_PROPERTY(bool lyricsOnlineSources READ lyricsOnlineSources WRITE setLyricsOnlineSources NOTIFY lyricsOnlineSourcesChanged FINAL)
+    Q_PROPERTY(bool statusifyOverlay MEMBER m_sfOverlay NOTIFY statusifyWindowsChanged FINAL)
+    Q_PROPERTY(bool statusifyOverlayNext MEMBER m_sfOverlayNext NOTIFY statusifyWindowsChanged FINAL)
+    Q_PROPERTY(int statusifyOverlaySize MEMBER m_sfOverlaySize NOTIFY statusifyWindowsChanged FINAL)
+    Q_PROPERTY(bool statusifyOverlayLocked MEMBER m_sfOverlayLocked NOTIFY statusifyWindowsChanged FINAL)
+    Q_PROPERTY(int statusifyOverlayX MEMBER m_sfOverlayX NOTIFY statusifyWindowsChanged FINAL)
+    Q_PROPERTY(int statusifyOverlayY MEMBER m_sfOverlayY NOTIFY statusifyWindowsChanged FINAL)
+    Q_PROPERTY(bool statusifyMini MEMBER m_sfMini NOTIFY statusifyWindowsChanged FINAL)
+    Q_PROPERTY(int statusifyMiniX MEMBER m_sfMiniX NOTIFY statusifyWindowsChanged FINAL)
+    Q_PROPERTY(int statusifyMiniY MEMBER m_sfMiniY NOTIFY statusifyWindowsChanged FINAL)
+    Q_PROPERTY(QVariantMap statusifyTrackOffsets MEMBER m_sfTrackOffsets NOTIFY statusifyChanged FINAL)
     Q_PROPERTY(bool discordEnabled READ discordEnabled WRITE setDiscordEnabled NOTIFY discordEnabledChanged FINAL)
     Q_PROPERTY(QString discordApplicationId READ discordApplicationId WRITE setDiscordApplicationId NOTIFY discordApplicationIdChanged FINAL)
     Q_PROPERTY(bool loggingEnabled READ isLoggingEnabled WRITE setLoggingEnabled NOTIFY loggingEnabledChanged FINAL)
@@ -216,6 +230,11 @@ public:
     int statusifyOffsetMs() const { return m_sfOffsetMs; }
     int statusifyGapSeconds() const { return m_sfGapSeconds; }
     QString statusifyFiller() const { return m_sfFiller; }
+    bool lyricsKaraoke() const { return m_lyricsKaraoke; }
+    void setLyricsKaraoke(bool value);
+    bool lyricsOnlineSources() const { return m_lyricsOnlineSources; }
+    void setLyricsOnlineSources(bool value);
+    QVariantMap statusifyTrackOffsets() const { return m_sfTrackOffsets; }
     bool discordEnabled() const { return m_discordEnabled; }
     void setDiscordEnabled(bool value);
     QString discordApplicationId() const { return m_discordApplicationId; }
@@ -272,8 +291,11 @@ signals:
     void nativeTitleBarChanged();
     void trayIconChanged();
     void zoomChanged();
+    void lyricsKaraokeChanged();
+    void lyricsOnlineSourcesChanged();
     void discordEnabledChanged();
     void statusifyChanged();
+    void statusifyWindowsChanged();
     void discordApplicationIdChanged();
     void loggingEnabledChanged();
     void languageChanged();
@@ -331,7 +353,19 @@ private:
     int m_sfOffsetMs = 0;
     int m_sfGapSeconds = 4;
     QString m_sfFiller = QStringLiteral("♪");
+    bool m_sfOverlay = false;
+    bool m_sfOverlayNext = true;
+    int m_sfOverlaySize = 30;
+    bool m_sfOverlayLocked = true;
+    int m_sfOverlayX = -100000;
+    int m_sfOverlayY = -100000;
+    bool m_sfMini = false;
+    int m_sfMiniX = -100000;
+    int m_sfMiniY = -100000;
+    QVariantMap m_sfTrackOffsets = {};
     void saveStatusify();
+    bool m_lyricsKaraoke = true;
+    bool m_lyricsOnlineSources = true;
     bool m_discordEnabled = false;
     QString m_discordApplicationId;
     QString m_language = QStringLiteral("system");

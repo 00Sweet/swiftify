@@ -322,6 +322,7 @@ int main(int argc, char *argv[])
     KeychainCredentialStore credentials;
     SpotifySession session(&core, &credentials, &network, &errors);
     PlaybackController player(&core, &session, &settings, &errors);
+    player.setLyricsFetch(networkLyricsFetch(&network));
     DiscordPresence discord(&player, &settings);
     LibraryStore library(&session, &settings, &errors);
     library.attachPlayer(&player);

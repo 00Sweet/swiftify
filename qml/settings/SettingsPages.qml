@@ -230,6 +230,25 @@ Item {
             }
 
             ContentSection {
+                title: qsTr("Lyrics")
+                symbol: "lyrics"
+
+                ConfigSwitch {
+                    text: qsTr("Karaoke highlighting")
+                    checked: Settings.lyricsKaraoke
+                    onToggledTo: (checked) => Settings.lyricsKaraoke = checked
+                }
+                ConfigSwitch {
+                    text: qsTr("Search other lyrics sources")
+                    checked: Settings.lyricsOnlineSources
+                    onToggledTo: (checked) => Settings.lyricsOnlineSources = checked
+                }
+                NoteText {
+                    text: qsTr("sends the song’s title, artist and album to lyrics services when spotify has no lyrics or no word timing.")
+                }
+            }
+
+            ContentSection {
                 title: qsTr("Sleep Timer")
                 symbol: "bedtime"
 
@@ -873,6 +892,49 @@ Item {
                     value: Settings.statusifyGapSeconds
                     valueText: Math.round(value) + " s"
                     onMoved: (value) => Settings.statusifyGapSeconds = Math.round(value)
+                }
+                ConfigSwitch {
+                    text: qsTr("Miniplayer")
+                    checked: Settings.statusifyMini
+                    onToggledTo: (checked) => Settings.statusifyMini = checked
+                }
+                ConfigSwitch {
+                    text: qsTr("Desktop overlay (Ctrl+Alt+O)")
+                    checked: Settings.statusifyOverlay
+                    onToggledTo: (checked) => Settings.statusifyOverlay = checked
+                }
+                ConfigSwitch {
+                    text: qsTr("Overlay: show the next line")
+                    checked: Settings.statusifyOverlayNext
+                    onToggledTo: (checked) => Settings.statusifyOverlayNext = checked
+                }
+                ConfigSwitch {
+                    text: qsTr("Lock overlay (clicks pass through)")
+                    checked: Settings.statusifyOverlayLocked
+                    onToggledTo: (checked) => Settings.statusifyOverlayLocked = checked
+                }
+                ConfigSlider {
+                    text: qsTr("Overlay text size")
+                    from: 18
+                    to: 56
+                    stepSize: 2
+                    value: Settings.statusifyOverlaySize
+                    valueText: Math.round(value)
+                    onMoved: (value) => Settings.statusifyOverlaySize = Math.round(value)
+                }
+                ConfigSlider {
+                    text: qsTr("Offset for this track")
+                    enabled: Player.hasSong
+                    from: -3000
+                    to: 3000
+                    stepSize: 250
+                    value: Player.hasSong ? (Settings.statusifyTrackOffsets[Player.currentSong.uri] || 0) : 0
+                    valueText: Math.round(value) + " ms"
+                    onMoved: (value) => {
+                        const all = Object.assign({}, Settings.statusifyTrackOffsets)
+                        all[Player.currentSong.uri] = Math.round(value)
+                        Settings.statusifyTrackOffsets = all
+                    }
                 }
                 OutlinedTextField {
                     x: 8

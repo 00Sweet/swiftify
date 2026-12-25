@@ -51,6 +51,11 @@ Item {
         description: Player.lyricsMessage.length > 0 ? qsTranslate("Errors", Player.lyricsMessage) : qsTr("i guess bro")
     }
 
+    LyricsClock {
+        id: clock
+        running: Settings.lyricsKaraoke && Player.lyricsWordSynchronized && list.visible && !root.suspended
+    }
+
     ListView {
         id: list
         anchors.fill: parent
@@ -77,6 +82,9 @@ Item {
             if (index < 0 || root.suspended) {
                 return
             }
+            // a line that has just changed height moves the others now, not at
+            // the next frame
+            list.forceLayout()
             const item = list.itemAtIndex(index)
             if (!item) {
                 scroll.stop()
@@ -124,10 +132,14 @@ Item {
             required property int index
             required property string words
             required property int startTimeMs
+            required property var wordGroups
+            required property bool rightToLeft
             readonly property bool active: !Player.lyricsSynchronized || Player.activeLyricIndex === index
+            readonly property bool karaoke: Settings.lyricsKaraoke && Player.lyricsWordSynchronized
+                && wordGroups.length > 0
 
             width: list.width - list.leftMargin - list.rightMargin
-            height: text.implicitHeight
+            height: body.height
 
             property real lag: 0
             transform: Translate { y: line.lag }
@@ -147,15 +159,11 @@ Item {
             }
 
 
-            StyledText {
-                id: text
+            Item {
+                id: body
                 width: parent.width
-                transformOrigin: Item.TopLeft
-                text: line.words.length > 0 ? line.words : "♪"
-                wrapMode: Text.Wrap
-                font.pixelSize: 22
-                font.weight: Font.Bold
-                color: root.scheme.onSurface
+                height: line.karaoke && sung.item ? sung.item.implicitHeight : text.implicitHeight
+                transformOrigin: line.rightToLeft ? Item.TopRight : Item.TopLeft
                 // the sung line grows on a spring, or with reduced motion on
                 // the plain ease out the column scrolls with
                 property real springing: line.active ? 1 : 19 / 22
@@ -175,6 +183,32 @@ Item {
                     enabled: !root.suspended
                     NumberAnimation { duration: Appearance.duration(280); easing.type: Easing.InOutQuad }
                 }
+
+                StyledText {
+                    id: text
+                    visible: !line.karaoke
+                    width: parent.width
+                    text: line.words.length > 0 ? line.words : "♪"
+                    wrapMode: Text.Wrap
+                    font.pixelSize: 22
+                    font.weight: Font.Bold
+                    color: root.scheme.onSurface
+                }
+
+                Loader {
+                    id: sung
+                    active: line.karaoke
+                    width: parent.width
+                    sourceComponent: KaraokeLine {
+                        width: line.width
+                        groups: line.wordGroups
+                        rightToLeft: line.rightToLeft
+                        singing: line.active
+                        position: line.active ? clock.position : 0
+                        color: root.scheme.onSurface
+                        pixelSize: 22
+                    }
+                }
             }
 
             MouseArea {
@@ -190,6 +224,18 @@ Item {
             text: qsTr("Lyrics provided by ") + Player.lyricsProvider
             font.pixelSize: Appearance.fontSize.smaller
             color: root.scheme.outline
+            font.underline: creditHover.hovered
+
+            // some sources ask to be linked where their lyrics show
+            HoverHandler {
+                id: creditHover
+                enabled: Player.lyricsProviderUrl.length > 0
+                cursorShape: Qt.PointingHandCursor
+            }
+            TapHandler {
+                enabled: Player.lyricsProviderUrl.length > 0
+                onTapped: Qt.openUrlExternally(Player.lyricsProviderUrl)
+            }
         }
     }
 }

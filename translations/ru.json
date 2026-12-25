@@ -664,5 +664,8 @@
   "not a spotify artist: %1": "Этот адрес не является страницей исполнителя Spotify: %1",
   "the artist could not be read: %1": "Не удалось обработать сведения об исполнителе: %1",
   "a required string was missing": "Отсутствует обязательный параметр",
-  "a string was not valid utf-8": "Текст содержит некорректную последовательность UTF-8"
+  "a string was not valid utf-8": "Текст содержит некорректную последовательность UTF-8",
+  "Karaoke highlighting": "Подсветка как в караоке",
+  "Search other lyrics sources": "Искать в других источниках текстов",
+  "sends the song’s title, artist and album to lyrics services when spotify has no lyrics or no word timing.": "отправляет название, исполнителя и альбом в сервисы текстов, когда у spotify нет текста или разметки по словам."
 }

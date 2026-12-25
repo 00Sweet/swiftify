@@ -58,6 +58,11 @@ Item {
         description: Player.lyricsMessage.length > 0 ? qsTranslate("Errors", Player.lyricsMessage) : UiState.catchphrase
     }
 
+    LyricsClock {
+        id: clock
+        running: Settings.lyricsKaraoke && Player.lyricsWordSynchronized && list.visible
+    }
+
     ListView {
         id: list
         objectName: "immersiveLyricsList"
@@ -93,6 +98,9 @@ Item {
             if (index < 0) {
                 return
             }
+            // a line that has just changed height moves the others now, not at
+            // the next frame
+            list.forceLayout()
             const item = list.itemAtIndex(index)
             if (!item) {
                 scroll.stop()
@@ -137,7 +145,11 @@ Item {
             required property int index
             required property string words
             required property int startTimeMs
+            required property var wordGroups
+            required property bool rightToLeft
             readonly property bool active: !Player.lyricsSynchronized || Player.activeLyricIndex === index
+            readonly property bool karaoke: Settings.lyricsKaraoke && Player.lyricsWordSynchronized
+                && wordGroups.length > 0
             property bool highlighted: false
             property real glowStrength: active ? 1 : 0
 
@@ -146,7 +158,7 @@ Item {
             }
 
             width: list.width - list.leftMargin - list.rightMargin
-            height: label.implicitHeight + 16
+            height: (karaoke && sung.item ? sung.height : label.implicitHeight) + 16
 
             property real lag: 0
             transform: Translate { y: line.lag }
@@ -207,6 +219,7 @@ Item {
             StyledText {
                 id: label
                 objectName: "lyricText"
+                visible: !line.karaoke
                 width: parent.width
                 y: 8
                 leftPadding: 24
@@ -236,6 +249,48 @@ Item {
                 }
             }
 
+            // the same place and glow as the plain label, for timed words
+            Loader {
+                id: sung
+                active: line.karaoke
+                y: 8
+                width: parent.width
+                height: item ? item.implicitHeight + 28 : 0
+                sourceComponent: Item {
+                    implicitHeight: words.implicitHeight
+                    opacity: line.active ? 1 : 0.28
+
+                    Behavior on opacity {
+                        NumberAnimation { duration: Appearance.duration(320); easing.type: Easing.InOutQuad }
+                    }
+
+                    layer.enabled: line.glowStrength > 0.01
+                    layer.effect: MultiEffect {
+                        shadowEnabled: true
+                        shadowColor: root.glow
+                        shadowOpacity: line.glowStrength
+                        shadowBlur: 1
+                        blurMax: 24
+                        shadowHorizontalOffset: 0
+                        shadowVerticalOffset: 0
+                    }
+
+                    KaraokeLine {
+                        id: words
+                        x: 24
+                        y: 14
+                        // from the line, which has its width before the loader does
+                        width: line.width - 48
+                        groups: line.wordGroups
+                        rightToLeft: line.rightToLeft
+                        singing: line.active
+                        position: line.active ? clock.position : 0
+                        color: "white"
+                        pixelSize: 30
+                    }
+                }
+            }
+
             Timer {
                 id: flash
                 interval: 80
@@ -260,6 +315,18 @@ Item {
             text: qsTr("Lyrics provided by ") + Player.lyricsProvider
             font.pixelSize: Appearance.fontSize.smaller
             color: Qt.rgba(1, 1, 1, 0.4)
+            font.underline: creditHover.hovered
+
+            // some sources ask to be linked where their lyrics show
+            HoverHandler {
+                id: creditHover
+                enabled: Player.lyricsProviderUrl.length > 0
+                cursorShape: Qt.PointingHandCursor
+            }
+            TapHandler {
+                enabled: Player.lyricsProviderUrl.length > 0
+                onTapped: Qt.openUrlExternally(Player.lyricsProviderUrl)
+            }
         }
     }
 }

@@ -27,6 +27,7 @@
 #include <QCoreApplication>
 #include <QLoggingCategory>
 #include <QQmlEngine>
+#include <QTimer>
 #include <QRandomGenerator>
 
 #include <QCoroTimer>
@@ -91,6 +92,11 @@ PlaybackController::PlaybackController(PlaybackCore *core, SpotifySession *sessi
     m_visualizersEnabled = m_settings->anyVisualizerEnabled();
     connect(m_settings, &Settings::crossfadeEnabledChanged, this, [this] { preloadNextTrack(); });
     connect(m_settings, &Settings::visualizersEnabledChanged, this, updateVisualizers);
+    connect(m_settings, &Settings::lyricsOnlineSourcesChanged, this, [this] {
+        if (m_currentSong) {
+            loadLyrics(*m_currentSong);
+        }
+    });
     connect(m_settings, &Settings::playerBarVisualizerChanged, this, updateVisualizers);
     connect(m_settings, &Settings::trackListVisualizerChanged, this, updateVisualizers);
     connect(m_settings, &Settings::immersiveVisualizerChanged, this, updateVisualizers);
@@ -1308,6 +1314,7 @@ void PlaybackController::handleEndOfTrack()
 
 void PlaybackController::clearLyrics()
 {
+    stopLyricsSearch();
     m_lyrics.reset();
     m_lyricsModel->setLines({});
     m_lyricsMessage.clear();
@@ -1318,6 +1325,7 @@ void PlaybackController::clearLyrics()
 
 void PlaybackController::loadLyrics(const Song &song)
 {
+    stopLyricsSearch();
     const CancelToken token = m_lyricsRequest.renew();
     m_lyrics.reset();
     m_lyricsModel->setLines({});
@@ -1348,16 +1356,80 @@ QCoro::Task<> PlaybackController::runLoadLyrics(Song song, CancelToken token)
     if (isCancelled(token) || !isCurrent(song)) {
         co_return;
     }
-    m_loadingLyrics = false;
-    if (lyrics) {
-        m_lyrics = std::move(lyrics);
-        m_lyricsModel->setLines(m_lyrics->lines);
-    } else {
-        m_lyricsMessage = kCatchphrase;
-    }
     m_lyricsRequest.finish(token);
+    // a .lrc kept beside a file is the person's own choice, and stays
+    const bool search = m_lyricsFetch && m_settings->lyricsOnlineSources()
+        && song.uri != QLatin1StringView(kLoadingTestUri) && !(song.isLocalFile() && lyrics)
+        && !song.name.isEmpty() && !song.artists.isEmpty()
+        && (!lyrics || lyrics->quality() < Lyrics::WordSynced);
+    m_loadingLyrics = search && !lyrics;
+    if (lyrics) {
+        showLyrics(*lyrics);
+    } else if (!search) {
+        m_lyricsMessage = kCatchphrase;
+        emit lyricsChanged();
+    }
+    if (search) {
+        searchLyrics(song);
+    }
+}
+
+void PlaybackController::setLyricsFetch(LyricsFetch fetch, int delayMs)
+{
+    m_lyricsFetch = std::move(fetch);
+    m_lyricsSearchDelayMs = delayMs;
+}
+
+quint32 PlaybackController::lyricsPositionMs() const
+{
+    return m_playing && !m_loading ? m_core->playbackPositionMs() : m_livePositionMs;
+}
+
+void PlaybackController::showLyrics(const Lyrics &lyrics)
+{
+    m_lyrics = lyrics;
+    m_loadingLyrics = false;
+    m_lyricsMessage.clear();
+    m_lyricsModel->setLines(m_lyrics->lines);
     emit lyricsChanged();
+    // new lines, so the views are told where to be even at the same index
+    m_activeLyricIndex = -1;
     updateActiveLyricLine();
+}
+
+void PlaybackController::searchLyrics(const Song &song)
+{
+    if (const Lyrics *cached = m_foundLyrics.object(song.uri);
+        cached && (!m_lyrics || cached->quality() > m_lyrics->quality())) {
+        showLyrics(*cached);
+        return;
+    }
+    m_lyricsSearch = new LyricsSearch({song.name, song.artists, song.albumName, song.durationMs},
+                                      m_lyricsFetch, m_lyrics, this);
+    connect(m_lyricsSearch, &LyricsSearch::found, this, [this, song](const Lyrics &lyrics) {
+        if (isCurrent(song)) {
+            m_foundLyrics.insert(song.uri, new Lyrics(lyrics));
+            showLyrics(lyrics);
+        }
+    });
+    connect(m_lyricsSearch, &LyricsSearch::finished, this, [this, song] {
+        m_lyricsSearch->deleteLater();
+        if (isCurrent(song) && !m_lyrics) {
+            m_loadingLyrics = false;
+            m_lyricsMessage = kCatchphrase;
+            emit lyricsChanged();
+        }
+    });
+    QTimer::singleShot(m_lyricsSearchDelayMs, m_lyricsSearch.data(), &LyricsSearch::start);
+    emit lyricsChanged();
+}
+
+void PlaybackController::stopLyricsSearch()
+{
+    if (m_lyricsSearch) {
+        m_lyricsSearch->disconnect(this);
+        delete m_lyricsSearch.data();
+    }
 }
 
 void PlaybackController::updateActiveLyricLine()
