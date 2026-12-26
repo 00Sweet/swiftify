@@ -505,26 +505,66 @@ void DiscordPresence::update()
     // Discord can only load web pictures, so other covers are looked up online.
     QString cover = song.artworkUrl.scheme() == QLatin1StringView("https") ? song.artworkUrl.toString() : QString();
     if (cover.isEmpty() && !artists.isEmpty()) {
-        const QString key = artists + u' ' + (album.isEmpty() ? song.name : album);
+        const QString title = song.name.trimmed();
+        const QString key = artists + u'\n' + title + u'\n' + album;
         if (!m_covers.contains(key)) {
             m_covers.insert(key, QString());
-            QUrl url(QStringLiteral("https://itunes.apple.com/search"));
-            QUrlQuery query;
-            query.addQueryItem(QStringLiteral("media"), QStringLiteral("music"));
-            query.addQueryItem(QStringLiteral("entity"), album.isEmpty() ? QStringLiteral("song") : QStringLiteral("album"));
-            query.addQueryItem(QStringLiteral("limit"), QStringLiteral("1"));
-            query.addQueryItem(QStringLiteral("term"), QString::fromLatin1(QUrl::toPercentEncoding(key)));
-            url.setQuery(query);
-            QNetworkReply *reply = m_net.get(QNetworkRequest(url));
-            connect(reply, &QNetworkReply::finished, this, [this, reply, key] {
-                reply->deleteLater();
-                const QString found = QJsonDocument::fromJson(reply->readAll()).object()
-                    .value(QStringLiteral("results")).toArray().at(0).toObject()
-                    .value(QStringLiteral("artworkUrl100")).toString();
-                if (found.isEmpty()) return;
-                m_covers.insert(key, QString(found).replace(QStringLiteral("100x100"), QStringLiteral("512x512")));
+            const auto request = [](const QString &base, const QList<std::pair<QString, QString>> &items) {
+                QUrl url(base);
+                QUrlQuery query;
+                for (const auto &[name, value] : items)
+                    query.addQueryItem(name, QString::fromLatin1(QUrl::toPercentEncoding(value)));
+                url.setQuery(query);
+                QNetworkRequest out(url);
+                out.setHeader(QNetworkRequest::UserAgentHeader, QStringLiteral("Mozilla/5.0 Swiftify"));
+                out.setTransferTimeout(8000);
+                return out;
+            };
+            const auto found = [this, key](const QString &picture) {
+                m_covers.insert(key, picture);
                 m_lastMetadata = {};
                 scheduleUpdate();
+            };
+            const auto apple = [this, request, found, artists, title, album] {
+                QNetworkReply *reply = m_net.get(request(QStringLiteral("https://itunes.apple.com/search"), {
+                    {QStringLiteral("media"), QStringLiteral("music")},
+                    {QStringLiteral("entity"), album.isEmpty() ? QStringLiteral("song") : QStringLiteral("album")},
+                    {QStringLiteral("limit"), QStringLiteral("1")},
+                    {QStringLiteral("term"), artists + u' ' + (album.isEmpty() ? title : album)}}));
+                connect(reply, &QNetworkReply::finished, this, [reply, found] {
+                    reply->deleteLater();
+                    QString picture = QJsonDocument::fromJson(reply->readAll()).object()
+                        .value(QStringLiteral("results")).toArray().at(0).toObject()
+                        .value(QStringLiteral("artworkUrl100")).toString();
+                    if (!picture.isEmpty())
+                        found(picture.replace(QStringLiteral("100x100"), QStringLiteral("512x512")));
+                });
+            };
+            // Genius first. A hit must match both artist and title.
+            const QString plain = title.section(u'(', 0, 0).trimmed();
+            QNetworkReply *reply = m_net.get(request(QStringLiteral("https://genius.com/api/search/multi"), {
+                {QStringLiteral("per_page"), QStringLiteral("5")},
+                {QStringLiteral("q"), artists.section(u',', 0, 0) + u' ' + plain}}));
+            connect(reply, &QNetworkReply::finished, this, [reply, found, apple, artists, plain] {
+                reply->deleteLater();
+                const QJsonArray sections = QJsonDocument::fromJson(reply->readAll()).object()
+                    .value(QStringLiteral("response")).toObject().value(QStringLiteral("sections")).toArray();
+                for (const QJsonValue &section : sections) {
+                    for (const QJsonValue &hit : section.toObject().value(QStringLiteral("hits")).toArray()) {
+                        const QJsonObject result = hit.toObject().value(QStringLiteral("result")).toObject();
+                        const QString by = result.value(QStringLiteral("primary_artist")).toObject()
+                            .value(QStringLiteral("name")).toString();
+                        const QString picture = result.value(QStringLiteral("song_art_image_url")).toString();
+                        if (!by.isEmpty() && !plain.isEmpty() && artists.contains(by, Qt::CaseInsensitive)
+                            && result.value(QStringLiteral("title")).toString().contains(plain, Qt::CaseInsensitive)
+                            && picture.startsWith(QStringLiteral("https://"))
+                            && !picture.contains(QStringLiteral("default_cover"))) {
+                            found(picture);
+                            return;
+                        }
+                    }
+                }
+                apple();
             });
         }
         cover = m_covers.value(key);
