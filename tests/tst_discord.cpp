@@ -148,7 +148,9 @@ private slots:
         QCOMPARE(rig.presence.status(), QStringLiteral("Connected to Discord"));
         peer->write(discord::frame(1, QByteArrayLiteral("{\"evt\":\"ERROR\",\"data\":{\"code\":4002,\"message\":\"sensitive payload\"}}")));
         peer->flush();
-        QTRY_VERIFY(!rig.presence.connected());
+        // a refused activity is reported, and the connection kept
+        QTRY_VERIFY(rig.presence.status().contains(QStringLiteral("4002")));
+        QVERIFY(rig.presence.connected());
         QVERIFY(rig.presence.status().contains(QStringLiteral("activity")));
         QVERIFY(rig.presence.status().contains(QStringLiteral("4002")));
         QVERIFY(!rig.presence.status().contains(QStringLiteral("sensitive")));
@@ -272,21 +274,22 @@ private slots:
         QCOMPARE(message.value(QStringLiteral("cmd")).toString(), QStringLiteral("SET_ACTIVITY"));
         auto activity = message.value(QStringLiteral("args")).toObject().value(QStringLiteral("activity")).toObject();
         QCOMPARE(activity.value(QStringLiteral("type")).toInt(), 2);
-        QCOMPARE(activity.value(QStringLiteral("name")).toString(), QStringLiteral("Swiftify"));
-        QCOMPARE(activity.value(QStringLiteral("details")).toString(), QStringLiteral("Я\u00a0"));
-        QCOMPARE(activity.value(QStringLiteral("state")).toString(), song.artists);
+        QCOMPARE(activity.value(QStringLiteral("name")).toString(), song.artists);
+        QCOMPARE(activity.value(QStringLiteral("details")).toString(), QStringLiteral("Я · Альбом"));
+        QVERIFY(!activity.contains(QStringLiteral("state")));
         QVERIFY(activity.contains(QStringLiteral("timestamps")));
-        QVERIFY(!activity.contains(QStringLiteral("assets")));
-        QVERIFY(!QJsonDocument(message).toJson().contains("private"));
+        QCOMPARE(activity.value(QStringLiteral("assets")).toObject().value(QStringLiteral("large_image")).toString(),
+                 song.artworkUrl.toString());
+        QVERIFY(!QJsonDocument(message).toJson().contains("private.flac"));
 
         player.pause();
         message = {};
         QTRY_VERIFY(read());
         activity = message.value(QStringLiteral("args")).toObject().value(QStringLiteral("activity")).toObject();
-        QCOMPARE(activity.value(QStringLiteral("name")).toString(), QStringLiteral("Swiftify"));
-        QCOMPARE(activity.value(QStringLiteral("details")).toString(), QStringLiteral("Я\u00a0"));
-        QCOMPARE(activity.value(QStringLiteral("state")).toString(), QStringLiteral("Paused · Исполнитель"));
-        QVERIFY(activity.contains(QStringLiteral("timestamps")));
+        QCOMPARE(activity.value(QStringLiteral("name")).toString(), song.artists);
+        QCOMPARE(activity.value(QStringLiteral("details")).toString(), QStringLiteral("Я · Альбом"));
+        QCOMPARE(activity.value(QStringLiteral("state")).toString(), QStringLiteral("Paused · 0:00 / 3:20"));
+        QVERIFY(!activity.contains(QStringLiteral("timestamps")));
 
         // Pause doesn't keep sending an activity as wall-clock time advances.
         message = {};
@@ -300,7 +303,7 @@ private slots:
         QTRY_VERIFY(player.isPlaying());
         QTRY_VERIFY(read());
         activity = message.value(QStringLiteral("args")).toObject().value(QStringLiteral("activity")).toObject();
-        QCOMPARE(activity.value(QStringLiteral("state")).toString(), song.artists);
+        QVERIFY(!activity.contains(QStringLiteral("state")));
         QVERIFY(activity.contains(QStringLiteral("timestamps")));
 
         // Disabling still explicitly clears the activity, even after a pause.
@@ -324,10 +327,11 @@ private slots:
         peer->flush();
         QTRY_VERIFY(presence.connected());
         message = {};
-        QTRY_VERIFY(read());
+        // the sixth activity in a few seconds: it waits for discord's 20 s window
+        QTRY_VERIFY_WITH_TIMEOUT(read(), 25000);
         activity = message.value(QStringLiteral("args")).toObject().value(QStringLiteral("activity")).toObject();
-        QCOMPARE(activity.value(QStringLiteral("state")).toString(), QStringLiteral("Paused · Исполнитель"));
-        QVERIFY(activity.contains(QStringLiteral("timestamps")));
+        QCOMPARE(activity.value(QStringLiteral("state")).toString(), QStringLiteral("Paused · 0:00 / 3:20"));
+        QVERIFY(!activity.contains(QStringLiteral("timestamps")));
         // Ping payload is opaque, not necessarily JSON.
         peer->write(discord::frame(3, QByteArrayLiteral("ping")));
         peer->flush();
@@ -366,7 +370,7 @@ private slots:
         QVERIFY(!rig.presence.inactivityTimerActive());
     }
 
-    void inactivityTimerTerminatesConnectionAndResumesOnStart()
+    void pausedSongOutlastsTheInactivityTimer()
     {
         QTemporaryDir directory;
         QLocalServer server;
@@ -422,21 +426,21 @@ private slots:
         QTRY_VERIFY(read());
         message = {};
 
-        // Pause playback: inactivity timer should start
+        // Paused with a song loaded: nothing is counting down
         player.pause();
         QTRY_VERIFY(!player.isPlaying());
-        QVERIFY(presence.inactivityTimerActive());
+        QVERIFY(!presence.inactivityTimerActive());
         QTRY_VERIFY(read());
         auto activity = message.value(QStringLiteral("args")).toObject().value(QStringLiteral("activity")).toObject();
         QVERIFY(activity.value(QStringLiteral("state")).toString().contains(QStringLiteral("Paused")));
-        QVERIFY(activity.contains(QStringLiteral("timestamps")));
+        QVERIFY(!activity.contains(QStringLiteral("timestamps")));
         message = {};
 
-        // Seeking while paused updates timestamps
+        // Seeking while paused moves the time shown
         player.seek(50000);
         QTRY_VERIFY(read());
         activity = message.value(QStringLiteral("args")).toObject().value(QStringLiteral("activity")).toObject();
-        QVERIFY(activity.contains(QStringLiteral("timestamps")));
+        QCOMPARE(activity.value(QStringLiteral("state")).toString(), QStringLiteral("Paused · 0:50 / 3:20"));
         message = {};
 
         // Click start (resume) BEFORE the timer runs out: activity should resume
@@ -445,42 +449,18 @@ private slots:
         QVERIFY(!presence.inactivityTimerActive());
         QTRY_VERIFY(read());
         activity = message.value(QStringLiteral("args")).toObject().value(QStringLiteral("activity")).toObject();
-        QCOMPARE(activity.value(QStringLiteral("state")).toString(), song.artists);
+        QVERIFY(activity.contains(QStringLiteral("timestamps")));
         QVERIFY(presence.connected());
         QVERIFY(!presence.idleTerminated());
         message = {};
 
-        // Set short timeout to test termination
+        // Even a tiny timeout leaves a paused song up
         presence.setInactivityTimeout(100);
-
-        // Pause again: this time let the timer run out
         player.pause();
         QTRY_VERIFY(!player.isPlaying());
-        QVERIFY(presence.inactivityTimerActive());
-        message = {};
-
-        // Wait for inactivity timer to expire: connection should be terminated
-        QTRY_VERIFY(!presence.connected());
-        QVERIFY(presence.idleTerminated());
-        QTRY_COMPARE(peer->state(), QLocalSocket::UnconnectedState);
-
-        // Click start after connection was terminated: presence should reconnect and resume activity
-        player.resume();
-        QTRY_VERIFY(player.isPlaying());
-        QTRY_VERIFY(server.hasPendingConnections());
-        peer.reset(server.nextPendingConnection());
-        buffer.clear();
-        message = {};
-        QTRY_VERIFY(read());
-        peer->write(discord::frame(1, QByteArrayLiteral("{\"evt\":\"READY\"}")));
-        peer->flush();
-        QTRY_VERIFY(presence.connected());
+        QTest::qWait(600);
+        QVERIFY(presence.connected());
         QVERIFY(!presence.idleTerminated());
-        message = {};
-        QTRY_VERIFY(read());
-        activity = message.value(QStringLiteral("args")).toObject().value(QStringLiteral("activity")).toObject();
-        QCOMPARE(activity.value(QStringLiteral("state")).toString(), song.artists);
-        QVERIFY(activity.contains(QStringLiteral("timestamps")));
 
         settings.setDiscordEnabled(false);
     }
