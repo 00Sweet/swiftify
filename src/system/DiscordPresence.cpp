@@ -41,6 +41,7 @@
 #include <QSignalBlocker>
 #include <QUuid>
 #include <QtEndian>
+#include <algorithm>
 #include <utility>
 #ifdef Q_OS_LINUX
 #include <unistd.h>
@@ -82,8 +83,56 @@ QString fitText(const QString &value)
     QString result = value.trimmed().left(128);
     if (!result.isEmpty() && result.at(result.size() - 1).isHighSurrogate()) result.chop(1);
     result = result.trimmed();
-    if (result.size() == 1) result += QChar(0x00a0);
+    // Discord refuses a whole activity over one field under 2 characters, and
+    // trims spaces, a no-break one included, before counting. A braille blank
+    // looks empty and isn't a space.
+    if (result.size() == 1) result += QChar(0x2800);
     return result;
+}
+
+// Discord's newer desktop client and its phone apps cut each row off rather
+// than wrap it, at about this many latin letters.
+constexpr int kRowWidth = 40;
+// Discord takes 5 activities in 20 s. Lyrics every 4 s use all of them; at 5 s
+// or more one stays free, so a new song, a pause or a seek needn't wait.
+constexpr int kSends = 5;
+constexpr qint64 kSendWindowMs = 20000;
+constexpr int kMinimumLyricGapSeconds = 4;
+
+int glyphWidth(QChar c)
+{
+    const char16_t u = c.unicode();
+    if (c.isLowSurrogate()) return 0;
+    const bool wide = c.isHighSurrogate() || (u >= 0x1100 && u <= 0x115F) || (u >= 0x2E80 && u <= 0xA4CF)
+        || (u >= 0xAC00 && u <= 0xD7A3) || (u >= 0xF900 && u <= 0xFAFF) || (u >= 0xFF00 && u <= 0xFF60);
+    return wide ? 2 : 1;
+}
+
+int textWidth(const QString &text)
+{
+    int width = 0;
+    for (const QChar c : text) width += glyphWidth(c);
+    return width;
+}
+
+// The lyric over two rows: between two lines where that fits, else between words.
+std::pair<QString, QString> lyricRows(const QString &text)
+{
+    if (textWidth(text) <= kRowWidth) return {text, QString()};
+    qsizetype end = 0;
+    for (int width = 0; end < text.size() && width + glyphWidth(text.at(end)) <= kRowWidth; ++end)
+        width += glyphWidth(text.at(end));
+    const qsizetype slash = text.lastIndexOf(QStringLiteral(" / "), end);
+    if (slash > 0 && textWidth(text.mid(slash + 3)) <= kRowWidth) return {text.left(slash), text.mid(slash + 3)};
+    const qsizetype space = text.lastIndexOf(u' ', end);
+    if (space > 0) return {text.left(space), text.mid(space + 1).trimmed()};
+    if (end > 0 && text.at(end - 1).isHighSurrogate()) --end;
+    return {text.left(end), text.mid(end)};
+}
+
+QString clockText(qint64 ms)
+{
+    return QStringLiteral("%1:%2").arg(ms / 60000).arg(ms / 1000 % 60, 2, 10, QLatin1Char('0'));
 }
 }
 
@@ -258,7 +307,7 @@ QString DiscordPresence::status() const
 {
     if (!m_settings->discordEnabled()) return tr("Listening activity is private. Enable to share track, artist and progress with Discord.");
     if (m_settings->discordApplicationId().isEmpty()) return tr("Enter your Discord Application ID to connect.");
-    if (m_ready) return tr("Connected to Discord");
+    if (m_ready && m_failure != Failure::RejectedActivity) return tr("Connected to Discord");
     switch (m_failure) {
     case Failure::Unavailable: return tr("No reachable Discord IPC socket. Start Discord and enable its RPC integration.");
     case Failure::AccessDenied: return tr("Discord IPC access denied. Check sandbox permissions.");
@@ -311,7 +360,7 @@ void DiscordPresence::configure()
     QTimer::singleShot(0, this, &DiscordPresence::connectNext);
     const bool hasListeningActivity = m_player->isPlaying()
         || (m_player->isLoading() && m_player->currentSong().uri != QLatin1StringView(PlaybackController::kLoadingTestUri));
-    if (!hasListeningActivity) {
+    if (!hasListeningActivity && !m_player->hasSong()) {
         m_inactivity.start();
     }
 }
@@ -343,7 +392,9 @@ void DiscordPresence::handlePlaybackStateChanged()
 {
     const bool hasListeningActivity = m_player->isPlaying()
         || (m_player->isLoading() && m_player->currentSong().uri != QLatin1StringView(PlaybackController::kLoadingTestUri));
-    if (hasListeningActivity) {
+    // A paused song stays up until Swiftify closes or something else plays; only
+    // having no song at all lets the connection go.
+    if (hasListeningActivity || m_player->hasSong()) {
         m_inactivity.stop();
         if (m_idleTerminated) {
             m_idleTerminated = false;
@@ -422,8 +473,23 @@ void DiscordPresence::readFrames()
         const QString event = document.object().value(QStringLiteral("evt")).toString();
         if (event == QLatin1StringView("ERROR")) {
             const int code = document.object().value(QStringLiteral("data")).toObject().value(QStringLiteral("code")).toInt(-1);
-            fail(m_ready ? Failure::RejectedActivity : Failure::RejectedConnection, code);
-            return;
+            if (!m_ready) {
+                fail(Failure::RejectedConnection, code);
+                return;
+            }
+            // One refused activity is no reason to hang up: the card would be
+            // gone until the retry. The next change is sent as usual.
+            qCDebug(lcDiscord) << "activity refused, code" << code;
+            m_failure = Failure::RejectedActivity;
+            m_failureCode = code;
+            emit statusChanged();
+            continue;
+        }
+        if (m_ready && m_failure == Failure::RejectedActivity
+            && document.object().value(QStringLiteral("cmd")).toString() == QLatin1StringView("SET_ACTIVITY")) {
+            m_failure = Failure::None;
+            m_failureCode = -1;
+            emit statusChanged();
         }
         if (event == QLatin1StringView("READY") && !m_ready) {
             m_deadline.stop();
@@ -458,12 +524,22 @@ void DiscordPresence::update()
     if (song.uri == QLatin1StringView(PlaybackController::kLoadingTestUri)) { clear(); return; }
     const QString title = fitText(song.name);
     const bool playing = m_player->isPlaying();
+    const qint64 position = m_player->livePositionMs();
+    // The output's first duration arrives on the next player poll. Metadata
+    // already has it, so the initial activity needn't lose its progress bar.
+    const qint64 duration = m_player->durationMs() > 0 ? m_player->durationMs() : song.durationMs;
+    const qint64 lyricGapMs = 1000 * std::max(m_settings->statusifyGapSeconds(), kMinimumLyricGapSeconds);
+    QString lyric;
     QJsonObject activity {{QStringLiteral("type"), 2},
                           {QStringLiteral("name"), QStringLiteral("Swiftify")},
                           {QStringLiteral("details"), title.isEmpty() ? QStringLiteral("Listening to music") : title},
                           {QStringLiteral("instance"), false}};
+    // Discord runs its progress bar by its own clock and can't hold one still, so
+    // a paused song has no bar and says where it stopped instead.
     const QString state = fitText(playing ? song.artists
-        : song.artists.trimmed().isEmpty() ? tr("Paused") : tr("Paused") + QStringLiteral(" · ") + song.artists);
+        : duration <= 0 ? tr("Paused")
+        : tr("Paused") + QStringLiteral(" · ") + clockText(std::min(position, duration))
+            + QStringLiteral(" / ") + clockText(duration));
     if (!state.isEmpty()) activity.insert(QStringLiteral("state"), state);
     const auto &lyrics = m_player->currentLyrics();
     if (playing && m_settings->statusifyLyrics() && lyrics && lyrics->synchronized) {
@@ -477,17 +553,18 @@ void DiscordPresence::update()
             m_blockFirst = m_blockLast = index;
             // Include every line that starts before the next update may go out.
             for (int i = index + 1; m_settings->statusifyGroup() && index >= 0 && i < lyrics->lines.size()
-                 && lyrics->lines.at(i).startTimeMs < at + m_settings->statusifyGapSeconds() * 1000; ++i) {
+                 && lyrics->lines.at(i).startTimeMs < at + lyricGapMs; ++i) {
                 const QString next = lyrics->lines.at(i).words.trimmed();
                 const QString joined = m_block.isEmpty() || next.isEmpty()
                     ? m_block + next : m_block + QStringLiteral(" / ") + next;
-                if (joined.size() > 128) break;
+                if (joined.size() > 128 || textWidth(lyricRows(joined).second) > kRowWidth) break;
                 m_block = joined;
                 m_blockLast = i;
             }
         }
         const QString line = fitText(m_block.isEmpty() ? m_settings->statusifyFiller() : m_block);
         if (!line.isEmpty()) {
+            lyric = line;
             activity.insert(QStringLiteral("state"), line);
             // Which text the member list shows.
             if (m_settings->statusifyLyricInList()) activity.insert(QStringLiteral("status_display_type"), 1);
@@ -522,7 +599,6 @@ void DiscordPresence::update()
             };
             const auto found = [this, key](const QString &picture) {
                 m_covers.insert(key, picture);
-                m_lastMetadata = {};
                 scheduleUpdate();
             };
             const auto apple = [this, request, found, artists, title, album] {
@@ -569,13 +645,19 @@ void DiscordPresence::update()
         }
         cover = m_covers.value(key);
     }
-    if (!cover.isEmpty())
-        activity.insert(QStringLiteral("assets"), QJsonObject {{QStringLiteral("large_image"), cover}});
+    // Discord takes no picture address over 256 characters.
+    if (!cover.isEmpty() && cover.size() <= 256) {
+        QJsonObject assets {{QStringLiteral("large_image"), cover}};
+        // A listening card shows the picture's text as a third row: a lyric too
+        // long for one carries on there.
+        const auto rows = lyricRows(lyric);
+        if (!rows.second.isEmpty()) {
+            activity.insert(QStringLiteral("state"), fitText(rows.first));
+            assets.insert(QStringLiteral("large_text"), fitText(rows.second));
+        }
+        activity.insert(QStringLiteral("assets"), assets);
+    }
     const qint64 now = QDateTime::currentMSecsSinceEpoch();
-    const qint64 position = m_player->livePositionMs();
-    // The output's first duration arrives on the next player poll. Metadata
-    // already has it, so the initial activity needn't lose its progress bar.
-    const qint64 duration = m_player->durationMs() > 0 ? m_player->durationMs() : song.durationMs;
     // Publish on metadata/track changes and seeks, not every progress tick.
     QJsonObject metadata = activity;
     metadata.insert(QStringLiteral("track"), QString::number(song.instanceId));
@@ -587,25 +669,32 @@ void DiscordPresence::update()
         clear();
         return;
     }
-    while (!m_sent.isEmpty() && now - m_sent.first() >= 20000) m_sent.removeFirst();
-    if (m_sent.size() >= 5) {
-        // Wait for a free slot, then send whatever is current by then.
+    while (!m_sent.isEmpty() && now - m_sent.first() >= kSendWindowMs) m_sent.removeFirst();
+    // Words moving on (and a picture turning up) can wait. Anything else about
+    // the song, a pause or a seek goes out as soon as Discord allows.
+    const auto steady = [](QJsonObject object) {
+        object.remove(QStringLiteral("state"));
+        object.remove(QStringLiteral("status_display_type"));
+        object.remove(QStringLiteral("assets"));
+        return object;
+    };
+    const qint64 expected = m_lastPosition + (playing ? now - m_lastUpdate : 0);
+    const bool wordsOnly = m_published && steady(m_lastMetadata) == steady(metadata)
+        && qAbs(position - expected) < 2000;
+    qint64 wait = m_sent.size() < kSends ? 0 : m_sent.at(m_sent.size() - kSends) + kSendWindowMs - now;
+    // Spread lyric changes out, so a fast verse skips a line instead of using
+    // every slot at once and then freezing.
+    if (wordsOnly && m_lastWords > 0) wait = std::max(wait, m_lastWords + lyricGapMs - now);
+    if (wait > 0) {
+        // Send whatever is current by then.
         m_blockTrack = 0;
-        m_update.start(int(m_sent.first() + 20000 - now));
+        m_update.start(int(wait));
         return;
     }
-    // Space lyric-only changes 4 s apart, so a fast verse skips a line
-    // instead of using every slot at once and then freezing.
-    QJsonObject before = m_lastMetadata, after = metadata;
-    before.remove(QStringLiteral("state"));
-    after.remove(QStringLiteral("state"));
-    if (m_published && before == after && !m_sent.isEmpty() && now - m_sent.last() < m_settings->statusifyGapSeconds() * 1000
-        && qAbs(position - (m_lastPosition + now - m_lastUpdate)) < 2000) {
-        m_blockTrack = 0;
-        m_update.start(int(m_settings->statusifyGapSeconds() * 1000 - (now - m_sent.last())));
-        return;
-    }
-    if (duration > position) {
+    // The gap counts from anything that carried words. A send made before the
+    // lyrics arrived doesn't, so they needn't wait for it.
+    m_lastWords = lyric.isEmpty() ? 0 : now;
+    if (playing && duration > position) {
         activity.insert(QStringLiteral("timestamps"), QJsonObject {
             {QStringLiteral("start"), (now - position) / 1000},
             {QStringLiteral("end"), (now + duration - position) / 1000}});

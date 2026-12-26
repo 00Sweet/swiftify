@@ -46,7 +46,7 @@ QStringList socketCandidates(const QStringList &roots);
 }
 
 /// Local Discord IPC only. No token, SDK, external service, or background thread.
-/// Presence is opt-in; pauses keep a labeled track and progress bar.
+/// Presence is opt-in; a pause keeps a labeled track, without a progress bar.
 /// Disabling clears it and closes the connection.
 class DiscordPresence : public QObject {
     Q_OBJECT
@@ -116,6 +116,8 @@ private:
     int m_blockLast = -1;
     // When recent activities went out: Discord takes 5 per 20 seconds.
     QList<qint64> m_sent;
+    // When words were last sent, 0 if the last send had none.
+    qint64 m_lastWords = 0;
 };
 
 } // namespace swiftify
