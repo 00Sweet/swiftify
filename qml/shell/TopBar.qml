@@ -34,6 +34,9 @@ Item {
     property bool inspectorShown: false
     readonly property bool onPlaylist: Library.page === Library.Page.Playlist && Library.selectedPlaylist.valid
     readonly property bool searching: Session.libraryConnected && Library.page === Library.Page.Search
+    readonly property bool onCollection: Library.page === Library.Page.Songs || Library.page === Library.Page.LocalTracks
+    readonly property int shownPage: Library.page
+    onShownPageChanged: if (onCollection) Library.playlistFilterQuery = ""
     readonly property bool compact: width < 600
     readonly property real buttonSize: width < 420 ? 26 : (compact ? 34 : 46)
     readonly property real searchLeftEdge: back.x + back.width + 8
@@ -256,18 +259,18 @@ Item {
         x: root.searchRightEdge - width
         anchors.verticalCenter: parent.verticalCenter
         z: editing ? 9 : 0
-        Reveal.shown: root.searching || root.onPlaylist
+        Reveal.shown: root.searching || root.onPlaylist || root.onCollection
         width: {
             if (!visible)
                 return 0;
             return editing ? Math.max(40, Math.min(340, root.searchRightEdge - root.searchLeftEdge)) : root.reservedSearchWidth;
         }
-        placeholder: root.searching ? qsTr("Search Spotify") : qsTr("Find in Playlist")
+        placeholder: root.searching ? qsTr("Search Spotify") : root.onPlaylist ? qsTr("Find in Playlist") : qsTr("Find in Songs")
         text: root.searching ? Library.searchQuery : Library.playlistFilterQuery
         onTextChanged: {
             if (root.searching) {
                 Library.searchQuery = text;
-            } else if (root.onPlaylist) {
+            } else if (root.onPlaylist || root.onCollection) {
                 Library.playlistFilterQuery = text;
             }
         }

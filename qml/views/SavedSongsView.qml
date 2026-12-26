@@ -24,7 +24,7 @@ import Swiftify
 SongListPage {
     id: root
 
-    songs: Library.savedSongs
+    songs: Library.savedSongs.filtered(Library.playlistFilterQuery)
     loading: Library.loadingSavedSongs && Library.savedSongs.count === 0
     showsEmpty: Library.savedSongs.count === 0
     emptySymbol: "star"

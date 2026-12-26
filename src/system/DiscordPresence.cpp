@@ -17,6 +17,9 @@
  */
 
 #include <QtGlobal>
+#include <QJsonArray>
+#include <QNetworkReply>
+#include <QUrlQuery>
 #ifdef Q_OS_WIN
 #include <QAbstractNativeEventFilter>
 #include <QCoreApplication>
@@ -485,22 +488,49 @@ void DiscordPresence::update()
         }
         const QString line = fitText(m_block.isEmpty() ? m_settings->statusifyFiller() : m_block);
         if (!line.isEmpty()) {
-            const QString heading = song.artists.trimmed().isEmpty()
-                ? song.name : song.name + QStringLiteral(" · ") + song.artists;
-            activity.insert(QStringLiteral("details"), fitText(heading));
             activity.insert(QStringLiteral("state"), line);
             // Which text the member list shows.
             if (m_settings->statusifyLyricInList()) activity.insert(QStringLiteral("status_display_type"), 1);
         }
     }
     // Never expose local file paths, filenames, or private artwork URLs.
-    if (!song.isLocalFile() && song.artworkUrl.scheme() == QLatin1StringView("https")
-        && song.artworkUrl.host() == QLatin1StringView("i.scdn.co")) {
-        QJsonObject assets {{QStringLiteral("large_image"), song.artworkUrl.toString()}};
-        const QString album = fitText(song.albumName);
-        if (!album.isEmpty()) assets.insert(QStringLiteral("large_text"), album);
-        activity.insert(QStringLiteral("assets"), assets);
+    // "Listening to <artist>", then "Song · Album", leaving the rest for lyrics.
+    const QString artists = song.artists.trimmed();
+    const QString album = song.albumName.trimmed();
+    if (!artists.isEmpty()) activity.insert(QStringLiteral("name"), fitText(artists));
+    activity.insert(QStringLiteral("details"), fitText(album.isEmpty() || album == song.name.trimmed()
+        ? song.name : song.name + QStringLiteral(" · ") + album));
+    if (activity.value(QStringLiteral("state")).toString() == fitText(artists)) activity.remove(QStringLiteral("state"));
+
+    // Discord can only load web pictures, so other covers are looked up online.
+    QString cover = song.artworkUrl.scheme() == QLatin1StringView("https") ? song.artworkUrl.toString() : QString();
+    if (cover.isEmpty() && !artists.isEmpty()) {
+        const QString key = artists + u' ' + (album.isEmpty() ? song.name : album);
+        if (!m_covers.contains(key)) {
+            m_covers.insert(key, QString());
+            QUrl url(QStringLiteral("https://itunes.apple.com/search"));
+            QUrlQuery query;
+            query.addQueryItem(QStringLiteral("media"), QStringLiteral("music"));
+            query.addQueryItem(QStringLiteral("entity"), album.isEmpty() ? QStringLiteral("song") : QStringLiteral("album"));
+            query.addQueryItem(QStringLiteral("limit"), QStringLiteral("1"));
+            query.addQueryItem(QStringLiteral("term"), QString::fromLatin1(QUrl::toPercentEncoding(key)));
+            url.setQuery(query);
+            QNetworkReply *reply = m_net.get(QNetworkRequest(url));
+            connect(reply, &QNetworkReply::finished, this, [this, reply, key] {
+                reply->deleteLater();
+                const QString found = QJsonDocument::fromJson(reply->readAll()).object()
+                    .value(QStringLiteral("results")).toArray().at(0).toObject()
+                    .value(QStringLiteral("artworkUrl100")).toString();
+                if (found.isEmpty()) return;
+                m_covers.insert(key, QString(found).replace(QStringLiteral("100x100"), QStringLiteral("512x512")));
+                m_lastMetadata = {};
+                scheduleUpdate();
+            });
+        }
+        cover = m_covers.value(key);
     }
+    if (!cover.isEmpty())
+        activity.insert(QStringLiteral("assets"), QJsonObject {{QStringLiteral("large_image"), cover}});
     const qint64 now = QDateTime::currentMSecsSinceEpoch();
     const qint64 position = m_player->livePositionMs();
     // The output's first duration arrives on the next player poll. Metadata

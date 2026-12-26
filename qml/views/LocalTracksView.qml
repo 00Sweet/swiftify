@@ -26,7 +26,7 @@ import Swiftify
 SongListPage {
     id: root
 
-    songs: LocalFiles.songs
+    songs: LocalFiles.songs.filtered(Library.playlistFilterQuery)
     loading: LocalFiles.scanning && LocalFiles.songs.count === 0
     loadingText: qsTr("Looking through your music…")
     showsEmpty: LocalFiles.songs.count === 0

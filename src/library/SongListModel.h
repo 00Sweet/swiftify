@@ -61,6 +61,20 @@ public:
     int count() const { return int(m_songs.size()); }
     qint64 totalDurationMs() const;
     const QList<Song> &songs() const { return m_songs; }
+
+    /// this list narrowed to the songs matching the query; itself when empty
+    Q_INVOKABLE swiftify::SongListModel *filtered(const QString &query)
+    {
+        const QString wanted = query.trimmed();
+        if (wanted.isEmpty()) return this;
+        if (!m_view) {
+            m_view = new SongListModel(this);
+            connect(this, &SongListModel::countChanged, m_view, [this] { fillView(); });
+        }
+        m_viewQuery = wanted;
+        fillView();
+        return m_view;
+    }
     /// a list that keeps some of these rows, in the same order, arrives as
     /// removals and insertions, so a view keeps its rows and can animate the
     /// ones that moved (the queue stepping on). anything else is a reset.
@@ -79,6 +93,17 @@ signals:
 
 private:
     bool applyAsEdits(const QList<Song> &songs);
+    void fillView()
+    {
+        QList<Song> shown;
+        for (const Song &song : m_songs) {
+            const QString text = song.name + u' ' + song.artists + u' ' + song.albumName;
+            if (text.contains(m_viewQuery, Qt::CaseInsensitive)) shown.append(song);
+        }
+        m_view->setSongs(shown);
+    }
+    SongListModel *m_view = nullptr;
+    QString m_viewQuery;
 
     QList<Song> m_songs;
 };

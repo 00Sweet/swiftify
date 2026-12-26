@@ -18,6 +18,8 @@
 
 #pragma once
 
+#include <QHash>
+#include <QNetworkAccessManager>
 #include <QJsonObject>
 #include <QLocalSocket>
 #include <QObject>
@@ -106,6 +108,8 @@ private:
     qint64 m_lastPosition = 0;
     qint64 m_lastUpdate = 0;
     // The lyric text on show, and the lines and song it came from.
+    QNetworkAccessManager m_net;
+    QHash<QString, QString> m_covers;
     QString m_block;
     quint64 m_blockTrack = 0;
     int m_blockFirst = -1;
